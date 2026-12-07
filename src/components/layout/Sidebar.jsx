@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   PhoneCall,
@@ -13,8 +13,19 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
+import { getStoredUser, getRoleDashboardPath } from '../../utils/auth';
 
 export function Sidebar() {
+  const navigate = useNavigate();
+  const user = getStoredUser();
+  const dashboardPath = getRoleDashboardPath(user?.role);
+  const isReceptionist = user?.role === 'receptionist';
+
+  const handleLogout = () => {
+    localStorage.removeItem('user');
+    navigate('/', { replace: true });
+  };
+
   const baseLink =
     'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors';
   const activeLink =
@@ -34,7 +45,7 @@ export function Sidebar() {
       <aside className="fixed top-0 left-0 z-50 h-screen w-[256px] bg-[#E8F6F5] border-r border-[#DCEDEC] flex flex-col -translate-x-full peer-checked:translate-x-0 lg:translate-x-0 transition-transform duration-200">
         {/* Brand Logo */}
         <div className="h-[68px] px-5 flex items-center justify-between border-b border-[#DCEDEC]">
-          <Link to="/" className="inline-block">
+          <Link to={dashboardPath} className="inline-block">
             <BrandLogo variant="default" subtitle="Hospital CRM" />
           </Link>
 
@@ -54,7 +65,7 @@ export function Sidebar() {
           </p>
 
           <NavLink
-            to="/"
+            to={dashboardPath}
             end
             className={({ isActive }) =>
               `${baseLink} ${isActive ? activeLink : inactiveLink}`
@@ -73,65 +84,69 @@ export function Sidebar() {
             )}
           </NavLink>
 
-          <NavLink
-            to="/calls"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? activeLink : inactiveLink}`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span className="flex items-center gap-3 min-w-0">
-                  <PhoneCall
-                    className={`h-[17px] w-[17px] shrink-0 ${
-                      isActive ? 'text-white' : 'text-[#075B5B]'
-                    }`}
-                    strokeWidth={1.75}
-                  />
-                  <span className="truncate">Call Management</span>
-                </span>
-                <span
-                  className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#FDECEC] text-[#A83838]'
-                  }`}
-                >
-                  2
-                </span>
-              </>
-            )}
-          </NavLink>
+          {isReceptionist && (
+            <>
+              <NavLink
+                to="/calls"
+                className={({ isActive }) =>
+                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <PhoneCall
+                        className={`h-[17px] w-[17px] shrink-0 ${
+                          isActive ? 'text-white' : 'text-[#075B5B]'
+                        }`}
+                        strokeWidth={1.75}
+                      />
+                      <span className="truncate">Call Management</span>
+                    </span>
+                    <span
+                      className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[#FDECEC] text-[#A83838]'
+                      }`}
+                    >
+                      2
+                    </span>
+                  </>
+                )}
+              </NavLink>
 
-          <NavLink
-            to="/whatsapp"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? activeLink : inactiveLink}`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span className="flex items-center gap-3 min-w-0">
-                  <MessageSquare
-                    className={`h-[17px] w-[17px] shrink-0 ${
-                      isActive ? 'text-white' : 'text-[#075B5B]'
-                    }`}
-                    strokeWidth={1.75}
-                  />
-                  <span className="truncate">WhatsApp Inbox</span>
-                </span>
-                <span
-                  className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-white text-[#075B5B] border border-[#DCEDEC]'
-                  }`}
-                >
-                  3
-                </span>
-              </>
-            )}
-          </NavLink>
+              <NavLink
+                to="/whatsapp"
+                className={({ isActive }) =>
+                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <MessageSquare
+                        className={`h-[17px] w-[17px] shrink-0 ${
+                          isActive ? 'text-white' : 'text-[#075B5B]'
+                        }`}
+                        strokeWidth={1.75}
+                      />
+                      <span className="truncate">WhatsApp Inbox</span>
+                    </span>
+                    <span
+                      className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-white text-[#075B5B] border border-[#DCEDEC]'
+                      }`}
+                    >
+                      3
+                    </span>
+                  </>
+                )}
+              </NavLink>
+            </>
+          )}
 
           <NavLink
             to="/patients"
@@ -231,13 +246,14 @@ export function Sidebar() {
 
         {/* Bottom Sign Out */}
         <div className="p-3.5 border-t border-[#DCEDEC]">
-          <Link
-            to="/login"
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium text-[#17343D] hover:bg-[#FDECEC] hover:text-[#A83838] transition-colors"
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium text-[#17343D] hover:bg-[#FDECEC] hover:text-[#A83838] transition-colors cursor-pointer"
           >
             <LogOut className="h-[17px] w-[17px] text-[#075B5B]" strokeWidth={1.75} />
             <span>Sign Out</span>
-          </Link>
+          </button>
         </div>
       </aside>
     </>
