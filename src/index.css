@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-primary: #159A9A;
+  --color-primary-deep: #075B5B;
+  --color-aqua: #DDF3F2;
+  --color-bg-page: #F1FAF9;
+  --color-mint-surface: #E8F6F5;
+  --color-card: #FFFFFF;
+  --color-text-main: #17343D;
+  --color-text-secondary: #62777D;
+  --color-border-subtle: #DCEDEC;
+  --color-success: #16865D;
+  --color-warning: #D99A32;
+  --color-danger: #D95C5C;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: #F1FAF9;
+    color: #17343D;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  /* Classic minimal healthcare card surface (16px radius, subtle 1px border, very soft shadow) */
+  .hospital-card {
+    background-color: #FFFFFF;
+    border: 1px solid #DCEDEC;
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(23, 52, 61, 0.03), 0 4px 12px rgba(7, 91, 91, 0.03);
+  }
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C4DFDE;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9CC7C6;
+}
