@@ -74,8 +74,8 @@ export function Sidebar() {
       <aside className="fixed top-0 left-0 z-50 h-screen w-[256px] bg-[#E8F6F5] border-r border-[#DCEDEC] flex flex-col -translate-x-full peer-checked:translate-x-0 lg:translate-x-0 transition-transform duration-200">
         {/* Brand Logo */}
         <div className="h-[68px] px-5 flex items-center justify-between border-b border-[#DCEDEC]">
-          <Link to={dashboardPath} className="inline-block">
-            <BrandLogo variant="default" subtitle="Hospital CRM" />
+          <Link to={dashboardPath} className="inline-block min-w-0">
+            <BrandLogo variant="default" />
           </Link>
 
           <label

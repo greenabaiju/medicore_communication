@@ -7,7 +7,6 @@ import {
   EyeOff,
   ArrowLeft,
   ArrowRight,
-  HeartPulse,
   CheckCircle2,
 } from "lucide-react";
 import { resetDoctorAdminPassword } from "../data/dummyStore";
@@ -52,7 +51,7 @@ function ForgotPasswordPage() {
   };
 
   return (
-    <div className="relative min-h-screen min-h-dvh flex items-center justify-center overflow-hidden bg-[#0A3940] px-5 py-8">
+    <div className="relative h-screen h-dvh flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-4">
       <video
         autoPlay
         muted
@@ -68,21 +67,26 @@ function ForgotPasswordPage() {
       <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70" />
 
       <div className="relative z-10 w-full max-w-5xl mx-auto">
-        <div className="text-center mb-10 sm:mb-12">
-          <div className="flex items-center justify-center gap-3 sm:gap-5">
-            <HeartPulse
-              size={48}
-              strokeWidth={1.8}
-              className="text-[#00F5D4] sm:w-16 sm:h-16"
+        <div className="text-center mb-5 sm:mb-6">
+          <div className="inline-flex items-center justify-center gap-3.5 sm:gap-5 text-left">
+            <img
+              src="/logo.png?v=2"
+              alt="Dr. Babu's Chest & Skin logo"
+              className="h-14 sm:h-20 w-auto object-contain drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)] shrink-0"
             />
-            <h1 className="text-6xl sm:text-8xl md:text-9xl font-bold tracking-[-0.06em] text-white">
-              Medi<span className="text-[#00F5D4]">Core</span>
-            </h1>
+            <div className="leading-none">
+              <p className="text-lg sm:text-2xl font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight">
+                Dr. Babu&apos;s
+              </p>
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-[-0.03em] text-white leading-[1.02]">
+                Chest &amp; Skin
+              </h1>
+              <p className="text-sm sm:text-lg font-medium tracking-[0.01em] text-[#BCE3E1] mt-1">
+                Allergy Specialty Clinic
+              </p>
+            </div>
           </div>
-          <p className="mt-5 text-[10px] sm:text-xs font-medium uppercase tracking-[0.24em] text-white/80">
-            Hospital Communication &amp; Appointment Management
-          </p>
-          <div className="w-14 h-[2px] bg-[#00F5D4] mx-auto mt-6" />
+          <div className="w-14 h-[2px] bg-[#00F5D4] mx-auto mt-3.5" />
         </div>
 
         <div className="w-full max-w-[390px] mx-auto">

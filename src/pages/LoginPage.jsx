@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  HeartPulse,
   UserRound,
 } from "lucide-react";
 import {
@@ -79,7 +78,7 @@ function LoginPage() {
   };
 
   return (
-    <div className="relative min-h-screen min-h-dvh flex items-center justify-center overflow-hidden bg-[#0A3940] px-5 py-8">
+    <div className="relative h-screen h-dvh flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-4">
 
       {/* Background Video */}
       <video
@@ -101,39 +100,43 @@ function LoginPage() {
       <div className="relative z-10 w-full max-w-5xl mx-auto">
 
         {/* Brand */}
-        <div className="text-center mb-10 sm:mb-12">
+        <div className="text-center mb-5 sm:mb-6">
 
-          <div className="flex items-center justify-center gap-3 sm:gap-5">
+          <div className="inline-flex items-center justify-center gap-3.5 sm:gap-5 text-left">
 
-            <HeartPulse
-              size={48}
-              strokeWidth={1.8}
-              className="text-[#00F5D4] sm:w-16 sm:h-16"
+            <img
+              src="/logo.png?v=2"
+              alt="Dr. Babu's Chest & Skin logo"
+              className="h-14 sm:h-20 w-auto object-contain drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)] shrink-0"
             />
 
-            <h1 className="text-6xl sm:text-8xl md:text-9xl font-bold tracking-[-0.06em] text-white">
-              Medi<span className="text-[#00F5D4]">Core</span>
-            </h1>
+            <div className="leading-none">
+              <p className="text-lg sm:text-2xl font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight">
+                Dr. Babu&apos;s
+              </p>
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-[-0.03em] text-white leading-[1.02]">
+                Chest &amp; Skin
+              </h1>
+              <p className="text-sm sm:text-lg font-medium tracking-[0.01em] text-[#BCE3E1] mt-1">
+                Allergy Specialty Clinic
+              </p>
+            </div>
 
           </div>
 
-          <p className="mt-5 text-[10px] sm:text-xs font-medium uppercase tracking-[0.24em] text-white/80">
-            Hospital Communication &amp; Appointment Management
-          </p>
-
-          <div className="w-14 h-[2px] bg-[#00F5D4] mx-auto mt-6" />
+          <div className="w-14 h-[2px] bg-[#00F5D4] mx-auto mt-3.5" />
 
         </div>
 
         {/* Login Card */}
         <div className="w-full max-w-[370px] mx-auto">
 
-          <div className="rounded-2xl border border-white/25 bg-[#15545A]/65 backdrop-blur-2xl shadow-[0_25px_80px_rgba(0,0,0,0.25)] px-6 py-7 sm:px-8">
+          <div className="rounded-2xl border border-white/25 bg-[#15545A]/65 backdrop-blur-2xl shadow-[0_25px_80px_rgba(0,0,0,0.25)] px-6 py-5 sm:px-7 sm:py-6">
 
             {/* Login Header */}
-            <div className="mb-7">
+            <div className="mb-4">
 
-              <div className="flex items-center gap-2 mb-3">
+              <div className="flex items-center gap-2 mb-1.5">
 
                 <span className="w-2 h-2 rounded-full bg-[#00F5D4]" />
 
@@ -143,21 +146,21 @@ function LoginPage() {
 
               </div>
 
-              <p className="text-xs text-white/65 mt-2">
+              <p className="text-xs text-white/65">
                 Enter your credentials to continue.
               </p>
 
             </div>
 
             {/* Login Form */}
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-3.5">
 
               {/* Employee ID / Email */}
               <div>
 
                 <label
                   htmlFor="employeeId"
-                  className="block text-xs font-medium text-white/90 mb-2"
+                  className="block text-xs font-medium text-white/90 mb-1.5"
                 >
                   Employee ID or Email
                 </label>
@@ -165,7 +168,7 @@ function LoginPage() {
                 <div className="relative">
 
                   <UserRound
-                    size={17}
+                    size={16}
                     className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/55"
                   />
 
@@ -177,7 +180,7 @@ function LoginPage() {
                     required
                     placeholder="REC001, DOC001, or Admin email"
                     autoComplete="username"
-                    className="w-full h-11 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
+                    className="w-full h-10 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
 
                 </div>
@@ -189,7 +192,7 @@ function LoginPage() {
 
                 <label
                   htmlFor="password"
-                  className="block text-xs font-medium text-white/90 mb-2"
+                  className="block text-xs font-medium text-white/90 mb-1.5"
                 >
                   Password
                 </label>
@@ -197,7 +200,7 @@ function LoginPage() {
                 <div className="relative">
 
                   <Lock
-                    size={17}
+                    size={16}
                     className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/55"
                   />
 
@@ -209,7 +212,7 @@ function LoginPage() {
                     required
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full h-11 pl-10 pr-11 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
+                    className="w-full h-10 pl-10 pr-11 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
 
                   <button
@@ -259,7 +262,7 @@ function LoginPage() {
               {/* Sign In */}
               <button
                 type="submit"
-                className="group w-full h-11 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
+                className="group w-full h-10 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
               >
                 Sign In
 
@@ -276,7 +279,7 @@ function LoginPage() {
         </div>
 
         {/* Footer */}
-        <p className="text-center text-[11px] text-white/55 mt-8">
+        <p className="text-center text-[11px] text-white/55 mt-4">
           © 2026 InspireZest Technologies Pvt Ltd. All rights reserved.
         </p>
 
