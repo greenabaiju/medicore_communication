@@ -456,7 +456,7 @@ export function SettingsPage() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#DDF3F2] hover:bg-[#159A9A] border border-[#159A9A]/60 text-xs font-semibold text-[#075B5B] hover:text-white transition-all cursor-pointer"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
-                    Forgot Password
+                    Reset Password
                   </button>
                 )}
                 <button
@@ -573,11 +573,11 @@ export function SettingsPage() {
         </section>
       </div>
 
-      {/* Admin / Doctor Forgot Password Modal (Direct Reset — No Email OTP) */}
+      {/* Admin / Doctor Reset Password Modal */}
       <Modal
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
-        title="Forgot Password"
+        title="Reset Password"
         subtitle="Enter your registered email or Employee ID and set a new login password."
       >
         <form onSubmit={handleResetForgotPassword} className="space-y-4">
