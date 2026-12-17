@@ -277,7 +277,7 @@ function LoginPage() {
 
         {/* Footer */}
         <p className="text-center text-[11px] text-white/55 mt-8">
-          © 2026 MediCore Hospital. All rights reserved.
+          © 2026 InspireZest Technologies Pvt Ltd. All rights reserved.
         </p>
 
       </div>
