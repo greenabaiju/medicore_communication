@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   Eye,
@@ -8,394 +9,1086 @@ import {
   Mail,
   Phone,
   MapPin,
-  Stethoscope,
+  Plus,
+  Pencil,
+  Trash2,
+  FileText,
+  X,
 } from 'lucide-react';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { Modal } from '../components/ui/Modal';
+import { getStoredUser } from '../utils/auth';
+import {
+  formatDateYmd,
+  formatTime12h,
+  getInitials,
+} from '../utils/formatters';
+import {
+  loadStore,
+  mutateStore,
+  addNotificationToStore,
+  updatePatientAcrossStore,
+  generateNextPatientCode,
+  getPatientVisitSummary,
+  isSlotInPast,
+  namesMatch,
+  phonesMatch,
+  isValidPhone,
+  isValidEmail,
+  STORE_UPDATE_EVENT,
+} from '../data/dummyStore';
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+const EMPTY_PATIENT = {
+  name: '',
+  phone: '',
+  email: '',
+  age: '',
+  gender: 'Female',
+  bloodGroup: '',
+  address: '',
+  source: 'Walk-in',
+  notes: '',
+};
 
 export function Patients() {
+  const user = getStoredUser();
+  const canEdit =
+    user?.role === 'admin' ||
+    user?.role === 'doctor' ||
+    user?.role === 'receptionist';
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSearch = searchParams.get('search') || '';
+  const [localSearch, setLocalSearch] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
+
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    setLocalSearch(urlSearch);
+  }
+
+  const searchTerm = localSearch;
+  const setSearchTerm = (val) => {
+    setLocalSearch(val);
+    if (urlSearch && val !== urlSearch) {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
+  const [store, setStore] = useState(loadStore);
+  const [selectedPatientId, setSelectedPatientId] = useState(
+    () => (loadStore().patients || [])[0]?._id || null
+  );
+
+  // Add / Edit Patient Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [formState, setFormState] = useState(EMPTY_PATIENT);
+  const [modalError, setModalError] = useState('');
+
+  // Delete Patient Modal & Banner
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [actionBanner, setActionBanner] = useState('');
+
+  // Show-all history toggles per section
+  const [showAllCalls, setShowAllCalls] = useState(false);
+  const [showAllWa, setShowAllWa] = useState(false);
+  const [showAllApts, setShowAllApts] = useState(false);
+  const [prevPatientIdForHistory, setPrevPatientIdForHistory] = useState(selectedPatientId);
+  if (selectedPatientId !== prevPatientIdForHistory) {
+    setPrevPatientIdForHistory(selectedPatientId);
+    setShowAllCalls(false);
+    setShowAllWa(false);
+    setShowAllApts(false);
+  }
+
+  useEffect(() => {
+    const sync = () => setStore(loadStore());
+    window.addEventListener(STORE_UPDATE_EVENT, sync);
+    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
+  }, []);
+
+  const patients = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    const list = store.patients || [];
+    if (!q) return list;
+    return list.filter((p) => {
+      const hay = [p.name, p.patientCode, p.phone, p.email]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (hay.includes(q)) return true;
+      if (qDigits.length >= 4 && String(p.phone || '').replace(/\D/g, '').includes(qDigits)) {
+        return true;
+      }
+      return false;
+    });
+  }, [store.patients, searchTerm]);
+
+  const visitSummaryByPatientId = useMemo(() => {
+    const map = {};
+    const allApts = store.appointments || [];
+    (store.patients || []).forEach((p) => {
+      map[p._id] = getPatientVisitSummary(p, allApts);
+    });
+    return map;
+  }, [store.patients, store.appointments]);
+
+  const selectedPatient = useMemo(
+    () => patients.find((p) => p._id === selectedPatientId) || patients[0] || null,
+    [patients, selectedPatientId]
+  );
+
+  const selectedPatientVisitSummary = selectedPatient
+    ? visitSummaryByPatientId[selectedPatient._id] ||
+      getPatientVisitSummary(selectedPatient, store.appointments || [])
+    : null;
+
+  const callHistory = useMemo(() => {
+    if (!selectedPatient) return [];
+    return (store.calls || []).filter((c) => {
+      if ((c.patientId?._id || c.patientId) === selectedPatient._id) return true;
+      return phonesMatch(selectedPatient.phone, c.callerPhone);
+    });
+  }, [selectedPatient, store.calls]);
+
+  const waHistory = useMemo(() => {
+    if (!selectedPatient) return [];
+    return (store.whatsappMessages || []).filter((m) => {
+      if (m.type === 'Outgoing') return false;
+      if (m.patientId === selectedPatient._id) return true;
+      return phonesMatch(selectedPatient.phone, m.phone);
+    });
+  }, [selectedPatient, store.whatsappMessages]);
+
+  const appointmentHistory = useMemo(() => {
+    if (!selectedPatient) return [];
+    return (store.appointments || [])
+      .filter((a) => {
+        if ((a.patientId?._id || a.patientId) === selectedPatient._id) return true;
+        return phonesMatch(selectedPatient.phone, a.patientId?.phone);
+      })
+      .sort((a, b) => {
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        if (tb !== ta) return tb - ta;
+        return `${b.appointmentDate || ''} ${b.timeSlot || ''}`.localeCompare(
+          `${a.appointmentDate || ''} ${a.timeSlot || ''}`
+        );
+      });
+  }, [selectedPatient, store.appointments]);
+
+  const openAddModal = (prefillQuery = '') => {
+    setEditingId(null);
+    const trimmed = typeof prefillQuery === 'string' ? prefillQuery.trim() : '';
+    const looksLikePhone =
+      trimmed && /^[\d\s+\-()]+$/.test(trimmed) && trimmed.replace(/\D/g, '').length >= 4;
+    setFormState({
+      ...EMPTY_PATIENT,
+      name: trimmed && !looksLikePhone ? trimmed : '',
+      phone: looksLikePhone ? trimmed : '',
+    });
+    setModalError('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (patient) => {
+    setEditingId(patient._id);
+    setFormState({
+      name: patient.name || '',
+      phone: patient.phone || '',
+      email: patient.email || '',
+      age: patient.age ?? '',
+      gender: patient.gender || 'Female',
+      bloodGroup: patient.bloodGroup || '',
+      address: patient.address || '',
+      source: patient.source || 'Manual',
+      notes: patient.notes || '',
+    });
+    setModalError('');
+    setModalOpen(true);
+  };
+
+  const handleConfirmDeletePatient = () => {
+    if (!deleteTarget) return;
+    const latestStore = loadStore();
+    const activeApts = (latestStore.appointments || []).filter(
+      (a) =>
+        ((a.patientId?._id || a.patientId) === deleteTarget._id ||
+          phonesMatch(a.patientId?.phone, deleteTarget.phone)) &&
+        (a.status === 'Pending' || a.status === 'Confirmed')
+    );
+    if (activeApts.length > 0) {
+      setDeleteError(
+        `Cannot delete ${deleteTarget.name} because they have ${activeApts.length} active upcoming ${activeApts.length === 1 ? 'appointment' : 'appointments'}. Cancel or complete those first.`
+      );
+      return;
+    }
+
+    const removedId = deleteTarget._id;
+    const removedName = deleteTarget.name;
+    const removedPhone = deleteTarget.phone;
+    mutateStore((current) => ({
+      ...current,
+      patients: (current.patients || []).filter((p) => p._id !== removedId),
+      calls: (current.calls || []).map((c) =>
+        (c.patientId?._id || c.patientId) === removedId ||
+        (removedPhone && phonesMatch(c.callerPhone, removedPhone))
+          ? { ...c, patientId: null, _patientArchived: true }
+          : c
+      ),
+      whatsappMessages: (current.whatsappMessages || []).map((m) =>
+        m.patientId === removedId ||
+        (removedPhone && phonesMatch(m.phone, removedPhone))
+          ? { ...m, patientId: null, patientCode: null, _patientArchived: true }
+          : m
+      ),
+      appointments: (current.appointments || []).map((a) =>
+        (a.patientId?._id || a.patientId) === removedId &&
+        typeof a.patientId === 'object'
+          ? { ...a, patientId: { ...a.patientId, _archived: true } }
+          : a
+      ),
+    }));
+    setDeleteTarget(null);
+    setDeleteError('');
+    if (selectedPatientId === removedId) {
+      setSelectedPatientId(null);
+    }
+    setActionBanner(`Removed patient record for ${removedName}.`);
+  };
+
+  const handleSubmitPatient = (e) => {
+    e.preventDefault();
+    setModalError('');
+    if (!formState.name.trim() || !formState.phone.trim()) {
+      setModalError('Full name and mobile number are required.');
+      return;
+    }
+
+    const normalizedPhone = formState.phone.trim();
+    if (!isValidPhone(normalizedPhone)) {
+      setModalError('Please enter a valid mobile number (7–15 digits).');
+      return;
+    }
+
+    if (formState.email.trim() && !isValidEmail(formState.email)) {
+      setModalError('Please enter a valid email address.');
+      return;
+    }
+
+    const normalizedName = formState.name.trim().replace(/\s+/g, ' ');
+    const duplicateName = (store.patients || []).find(
+      (p) => p._id !== editingId && namesMatch(p.name, normalizedName)
+    );
+    if (duplicateName) {
+      setModalError(
+        `A patient with this name already exists (${duplicateName.name} • ${duplicateName.patientCode}).`
+      );
+      return;
+    }
+
+    const duplicate = (store.patients || []).find(
+      (p) =>
+        p._id !== editingId &&
+        (phonesMatch(p.phone, normalizedPhone) || p.phone === normalizedPhone)
+    );
+    if (duplicate) {
+      setModalError(
+        `A patient with this mobile number already exists (${duplicate.name} • ${duplicate.patientCode}).`
+      );
+      return;
+    }
+
+    if (editingId) {
+      const result = updatePatientAcrossStore(editingId, formState);
+      if (!result.ok) {
+        setModalError(result.error);
+        return;
+      }
+      setActionBanner(
+        `Updated patient details for ${result.patient.name} across all records.`
+      );
+    } else {
+      const created = {
+        _id: `pat-${Date.now()}`,
+        patientCode: generateNextPatientCode(store.patients || []),
+        name: formState.name.trim(),
+        phone: normalizedPhone,
+        email: formState.email.trim(),
+        age: formState.age !== '' ? Number(formState.age) : null,
+        gender: formState.gender,
+        bloodGroup: formState.bloodGroup.trim(),
+        address: formState.address.trim(),
+        source: formState.source || 'Walk-in',
+        notes: formState.notes.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      mutateStore((current) => {
+        const next = {
+          ...current,
+          patients: [created, ...(current.patients || [])],
+        };
+        return addNotificationToStore(next, {
+          type: 'NEW_PATIENT',
+          title: 'New Patient Registered',
+          message: `${created.name} (${created.phone}) added to patient directory.`,
+        });
+      });
+      setSelectedPatientId(created._id);
+    }
+
+    setModalOpen(false);
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-[22px] sm:text-2xl font-bold tracking-[-0.02em] text-[#17343D]">
-            Patient Management
-          </h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[22px] sm:text-2xl font-bold tracking-[-0.02em] text-[#17343D]">
+              Patient Management
+            </h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] border border-[#BCE3E1] text-xs font-semibold text-[#075B5B] tabular-nums">
+              {(store.patients || []).length} Registered
+            </span>
+          </div>
           <p className="text-sm text-[#62777D] mt-0.5">
-            Directory of registered hospital patients with call, WhatsApp, and appointment history.
+            Directory of all registered hospital patients with call, WhatsApp, and appointment history.
           </p>
         </div>
 
-        <div className="relative sm:w-80">
-          <Search className="h-4 w-4 text-[#075B5B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            placeholder="Search by name, ID, phone, or email..."
-            className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative sm:w-72">
+            <Search className="h-4 w-4 text-[#075B5B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search by name, ID, phone, or email..."
+              className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
+            />
+          </div>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => openAddModal('')}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-medium shadow-xs transition-colors shrink-0 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add Patient
+            </button>
+          )}
         </div>
       </div>
+
+      {actionBanner && (
+        <div className="px-4 py-2.5 rounded-xl bg-[#E8F6F5] border border-[#BCE3E1] text-xs font-medium text-[#075B5B] flex items-center justify-between gap-2">
+          <span>{actionBanner}</span>
+          <button
+            type="button"
+            onClick={() => setActionBanner('')}
+            aria-label="Dismiss message"
+            className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Patient Directory Table */}
       <div className="hospital-card p-5">
         <div className="overflow-x-auto -mx-5 px-5">
-          <table className="w-full text-left border-collapse min-w-[880px]">
+          <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-y border-[#DCEDEC] bg-[#F1FAF9] text-[11px] font-semibold uppercase tracking-wider text-[#62777D]">
-                <th className="py-3 px-4">Patient Name</th>
-                <th className="py-3 px-4">Phone Number</th>
-                <th className="py-3 px-4">Email</th>
-                <th className="py-3 px-4">Patient ID</th>
-                <th className="py-3 px-4">Last Visit</th>
-                <th className="py-3 px-4">Total Appointments</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-3">Patient Name</th>
+                <th className="py-3 px-3">Phone Number</th>
+                <th className="py-3 px-3">Email</th>
+                <th className="py-3 px-3">Patient ID</th>
+                <th className="py-3 px-3">Source</th>
+                <th className="py-3 px-3">Registered</th>
+                <th className="py-3 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#DCEDEC] text-sm">
-              {/* Row 1 (Selected) */}
-              <tr className="bg-[#E8F6F5]/75">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      EV
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">Eleanor Vance</p>
-                      <p className="text-xs text-[#62777D]">42 yrs • Female • O+</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 234-8910</td>
-                <td className="py-3.5 px-4 text-[#62777D]">eleanor.vance@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10421
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-12-02</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    6 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
-
-              {/* Row 2 */}
-              <tr className="hover:bg-[#F1FAF9] transition-colors">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      MS
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">Marcus Sterling</p>
-                      <p className="text-xs text-[#62777D]">56 yrs • Male • A+</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 389-1204</td>
-                <td className="py-3.5 px-4 text-[#62777D]">m.sterling@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10422
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-11-28</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    9 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
-
-              {/* Row 3 */}
-              <tr className="hover:bg-[#F1FAF9] transition-colors">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      AP
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">Aisha Patel</p>
-                      <p className="text-xs text-[#62777D]">31 yrs • Female • B+</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 472-6531</td>
-                <td className="py-3.5 px-4 text-[#62777D]">aisha.patel@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10423
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-12-04</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    4 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
-
-              {/* Row 4 */}
-              <tr className="hover:bg-[#F1FAF9] transition-colors">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      DM
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">David Morales</p>
-                      <p className="text-xs text-[#62777D]">38 yrs • Male • AB+</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 618-9043</td>
-                <td className="py-3.5 px-4 text-[#62777D]">david.morales@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10424
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-11-19</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    3 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
-
-              {/* Row 5 */}
-              <tr className="hover:bg-[#F1FAF9] transition-colors">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      HL
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">Hannah Lindqvist</p>
-                      <p className="text-xs text-[#62777D]">29 yrs • Female • O-</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 745-3328</td>
-                <td className="py-3.5 px-4 text-[#62777D]">hannah.lindqvist@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10425
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-12-01</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    5 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
-
-              {/* Row 6 */}
-              <tr className="hover:bg-[#F1FAF9] transition-colors">
-                <td className="py-3.5 px-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                      RG
-                    </div>
-                    <div>
-                      <p className="font-semibold text-[#17343D]">Robert Gallagher</p>
-                      <p className="text-xs text-[#62777D]">64 yrs • Male • A-</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">+1 (555) 891-4470</td>
-                <td className="py-3.5 px-4 text-[#62777D]">r.gallagher@email.com</td>
-                <td className="py-3.5 px-4">
-                  <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                    PT-10426
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-[#17343D] whitespace-nowrap tabular-nums">2026-11-25</td>
-                <td className="py-3.5 px-4">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-                    11 visits
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button type="button" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors">
-                    <Eye className="h-3.5 w-3.5" />
-                    View Profile
-                  </button>
-                </td>
-              </tr>
+              {patients.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center">
+                    <p className="text-xs text-[#62777D]">
+                      {searchTerm.trim()
+                        ? `No patient found matching "${searchTerm.trim()}".`
+                        : 'No patients found.'}
+                    </p>
+                    {searchTerm.trim() && canEdit && (
+                      <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => openAddModal(searchTerm.trim())}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#075B5B] transition-colors cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add New Patient
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                patients.map((patient) => {
+                  const isSelected = selectedPatient?._id === patient._id;
+                  const visitInfo =
+                    visitSummaryByPatientId[patient._id] ||
+                    getPatientVisitSummary(patient, store.appointments || []);
+                  const metaBits = [
+                    patient.age !== null && patient.age !== '' && patient.age !== undefined
+                      ? `${patient.age} yrs`
+                      : null,
+                    patient.gender || null,
+                    patient.bloodGroup || null,
+                  ].filter(Boolean);
+                  return (
+                    <tr
+                      key={patient._id}
+                      onClick={() => setSelectedPatientId(patient._id)}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected ? 'bg-[#E8F6F5]/75' : 'hover:bg-[#F1FAF9]'
+                      }`}
+                    >
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-9 w-9 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
+                            {getInitials(patient.name)}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-semibold text-[#17343D]">{patient.name}</p>
+                              {visitInfo.isReturning ? (
+                                <span
+                                  title={`Returning patient — ${visitInfo.completedCount} completed ${visitInfo.completedCount === 1 ? 'visit' : 'visits'}${visitInfo.lastCompletedVisit ? ` (last: ${visitInfo.lastCompletedVisit.appointmentDate})` : ''}`}
+                                  className="px-1.5 py-0.5 rounded-full bg-[#E5F5EE] border border-[#C2E6D6] text-[10px] font-semibold text-[#116445]"
+                                >
+                                  Visited ({visitInfo.completedCount})
+                                </span>
+                              ) : (
+                                <span
+                                  title={
+                                    visitInfo.upcomingCount > 0
+                                      ? `First-time visitor — ${visitInfo.upcomingCount} upcoming booking`
+                                      : 'First-time visitor — no completed visits yet'
+                                  }
+                                  className="px-1.5 py-0.5 rounded-full bg-[#F1FAF9] border border-[#DCEDEC] text-[10px] font-semibold text-[#62777D]"
+                                >
+                                  New
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#62777D]">
+                              {metaBits.length > 0 ? metaBits.join(' • ') : 'Outpatient'}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-[#17343D] whitespace-nowrap tabular-nums">
+                        {patient.phone}
+                      </td>
+                      <td className="py-3 px-3 text-[#62777D]">
+                        {patient.email || '—'}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="px-2 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
+                          {patient.patientCode || 'PT-NEW'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold">
+                          {patient.source || 'Manual'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-[#17343D] whitespace-nowrap tabular-nums">
+                        {formatDateYmd(patient.createdAt)}
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPatientId(patient._id);
+                                openEditModal(patient);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#BCE3E1] bg-[#E8F6F5] hover:bg-[#159A9A] hover:border-[#159A9A] hover:text-white text-xs font-semibold text-[#075B5B] transition-colors cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedPatientId(patient._id);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors cursor-pointer"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            View Profile
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
       {/* Patient Profile & History Preview Card */}
-      <section className="hospital-card p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#DCEDEC]">
-          <div className="flex items-center gap-3.5">
-            <div className="h-12 w-12 rounded-2xl bg-[#075B5B] text-white font-bold text-base flex items-center justify-center shrink-0">
-              EV
+      {selectedPatient && (
+        <section className="hospital-card p-6 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#DCEDEC]">
+            <div className="flex items-center gap-3.5">
+              <div className="h-12 w-12 rounded-2xl bg-[#075B5B] text-white font-bold text-base flex items-center justify-center shrink-0">
+                {getInitials(selectedPatient.name)}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-bold text-[#17343D]">
+                    Patient Profile — {selectedPatient.name}
+                  </h2>
+                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B]">
+                    {selectedPatient.patientCode || 'PT-NEW'}
+                  </span>
+                  {selectedPatientVisitSummary?.isReturning ? (
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#E5F5EE] border border-[#C2E6D6] text-[#116445]">
+                      Returning Patient • {selectedPatientVisitSummary.completedCount}{' '}
+                      {selectedPatientVisitSummary.completedCount === 1 ? 'visit' : 'visits'}
+                      {selectedPatientVisitSummary.lastCompletedVisit
+                        ? ` (Last: ${selectedPatientVisitSummary.lastCompletedVisit.appointmentDate})`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#F1FAF9] border border-[#DCEDEC] text-[#62777D]">
+                      First-Time Visitor
+                    </span>
+                  )}
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(selectedPatient)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCEDEC] text-xs font-medium text-[#075B5B] hover:bg-[#E8F6F5] cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError('');
+                          setDeleteTarget(selectedPatient);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#F6C8C8] bg-[#FDECEC] hover:bg-[#FADADA] text-xs font-medium text-[#A83838] cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+                <p className="text-xs text-[#62777D] mt-0.5">
+                  {[
+                    selectedPatient.age !== null &&
+                    selectedPatient.age !== '' &&
+                    selectedPatient.age !== undefined
+                      ? `${selectedPatient.age} yrs`
+                      : null,
+                    selectedPatient.gender || null,
+                    selectedPatient.bloodGroup
+                      ? `Blood Group ${selectedPatient.bloodGroup}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ') || 'Registered Patient'}
+                </p>
+              </div>
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-bold text-[#17343D]">
-                  Patient Profile — Eleanor Vance
-                </h2>
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B]">
-                  PT-10421
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs min-w-0">
+              <span className="flex items-center gap-1.5 text-[#17343D] tabular-nums min-w-0">
+                <Phone className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                <span className="truncate">{selectedPatient.phone}</span>
+              </span>
+              <span className="flex items-center gap-1.5 text-[#17343D] min-w-0">
+                <Mail className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                <span className="truncate">
+                  {selectedPatient.email || 'No email on file'}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 text-[#17343D] min-w-0 sm:col-span-2">
+                <MapPin className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                <span className="truncate">
+                  {selectedPatient.address || 'No address recorded'}
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {selectedPatient.notes && (
+            <div className="rounded-xl bg-[#F1FAF9] border border-[#DCEDEC] px-4 py-3 flex items-start gap-2.5 text-xs">
+              <FileText className="h-4 w-4 text-[#159A9A] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-semibold text-[#075B5B]">Patient Notes</p>
+                <p className="text-[#17343D] mt-0.5 leading-relaxed">
+                  {selectedPatient.notes}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Call History */}
+            <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
+                  <PhoneCall className="h-3.5 w-3.5 text-[#159A9A]" />
+                  Call History
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
+                  {callHistory.length}
                 </span>
               </div>
-              <p className="text-xs text-[#62777D] mt-0.5">
-                42 yrs • Female • Blood Group O+
-              </p>
+
+              {callHistory.length === 0 ? (
+                <p className="text-xs text-[#62777D] py-3">No calls recorded for this patient.</p>
+              ) : (
+                <>
+                  {(showAllCalls ? callHistory : callHistory.slice(0, 3)).map((call) => (
+                    <div
+                      key={call._id}
+                      className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#17343D]">
+                          {formatDateYmd(call.callDateTime)}
+                        </span>
+                        <span className="text-[#62777D] tabular-nums">
+                          {formatTime12h(call.callDateTime)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                            call.callType === 'Outgoing'
+                              ? 'bg-[#DDF3F2] text-[#075B5B] border-[#BCE3E1]'
+                              : 'bg-[#E5F5EE] text-[#116445] border-[#C2E6D6]'
+                          }`}
+                        >
+                          {call.callType === 'Outgoing' ? 'Outgoing' : 'Incoming'}
+                        </span>
+                        <StatusBadge
+                          status={call.appointmentGiven ? 'Booked' : 'Not Booked'}
+                          variant="appointment"
+                          size="xs"
+                        />
+                      </div>
+                      {call.notes && (
+                        <p className="text-xs text-[#62777D] leading-relaxed">
+                          {call.notes}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {callHistory.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCalls((prev) => !prev)}
+                      className="w-full py-1.5 text-xs font-semibold text-[#075B5B] hover:text-[#159A9A] cursor-pointer"
+                    >
+                      {showAllCalls ? 'Show less' : `Show all (${callHistory.length})`}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs min-w-0">
-            <span className="flex items-center gap-1.5 text-[#17343D] tabular-nums min-w-0">
-              <Phone className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-              <span className="truncate">+1 (555) 234-8910</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-[#17343D] min-w-0">
-              <Mail className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-              <span className="truncate">eleanor.vance@email.com</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-[#17343D] min-w-0">
-              <Stethoscope className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-              <span className="truncate">Dr. Priya Nair</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-[#17343D] min-w-0">
-              <MapPin className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-              <span className="truncate">412 Oakridge Ave, Suite 4B</span>
-            </span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Call History */}
-          <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
-                <PhoneCall className="h-3.5 w-3.5 text-[#159A9A]" />
-                Call History
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
-                1
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-[#17343D]">Incoming • 2026-12-05</span>
-                <span className="font-mono text-[#62777D]">04m 18s</span>
+            {/* WhatsApp History */}
+            <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
+                  <MessageSquare className="h-3.5 w-3.5 text-[#159A9A]" />
+                  WhatsApp History
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
+                  {waHistory.length}
+                </span>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Answered" variant="call" size="xs" />
-                <StatusBadge status="Booked" variant="appointment" size="xs" />
-              </div>
-              <p className="text-xs text-[#62777D] leading-relaxed">
-                Requested routine cardiology checkup with Dr. Priya Nair. Confirmed morning slot and shared pre-visit fasting instructions.
-              </p>
-            </div>
-          </div>
 
-          {/* WhatsApp History */}
-          <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
-                <MessageSquare className="h-3.5 w-3.5 text-[#159A9A]" />
-                WhatsApp History
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
-                1
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white space-y-2">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Appointment Booked" variant="enquiry" size="xs" />
-                <StatusBadge status="Booked" variant="appointment" size="xs" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="text-xs p-2 rounded-lg bg-[#DDF3F2] text-[#17343D]">
-                  <p className="text-[10px] text-[#62777D] mb-0.5">Receptionist • 09:19 AM</p>
-                  <p>Please arrive 15 minutes early with your previous ECG report.</p>
-                </div>
-                <div className="text-xs p-2 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-[#17343D]">
-                  <p className="text-[10px] text-[#62777D] mb-0.5">Eleanor Vance • 09:24 AM</p>
-                  <p>Thank you! I have received the confirmation for 10:30 AM.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Appointment History */}
-          <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
-                <CalendarCheck2 className="h-3.5 w-3.5 text-[#159A9A]" />
-                Appointment History
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
-                2
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#17343D]">Cardiology Checkup</p>
-                <p className="text-[11.5px] text-[#62777D] mt-0.5">Dr. Priya Nair</p>
-                <p className="text-[11px] font-medium text-[#159A9A] mt-1 tabular-nums">
-                  2026-12-05 • 10:30 AM
+              {waHistory.length === 0 ? (
+                <p className="text-xs text-[#62777D] py-3">
+                  No WhatsApp messages for this patient.
                 </p>
-              </div>
-              <StatusBadge status="Confirmed" variant="appointment" size="xs" />
+              ) : (
+                <>
+                  {(showAllWa ? waHistory : waHistory.slice(0, 3)).map((msg) => (
+                    <div
+                      key={msg.id}
+                      className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white space-y-2"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <StatusBadge
+                          status={msg.appointmentBooked ? 'Booked' : 'Not Booked'}
+                          variant="appointment"
+                          size="xs"
+                        />
+                      </div>
+                      <div className="text-xs p-2 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-[#17343D]">
+                        <p className="text-[10px] text-[#62777D] mb-0.5">
+                          {msg.date} • {msg.time}
+                        </p>
+                        <p>{msg.message}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {waHistory.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllWa((prev) => !prev)}
+                      className="w-full py-1.5 text-xs font-semibold text-[#075B5B] hover:text-[#159A9A] cursor-pointer"
+                    >
+                      {showAllWa ? 'Show less' : `Show all (${waHistory.length})`}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
 
-            <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#17343D]">Follow-up Visit</p>
-                <p className="text-[11.5px] text-[#62777D] mt-0.5">Dr. Priya Nair</p>
-                <p className="text-[11px] font-medium text-[#159A9A] mt-1 tabular-nums">
-                  2026-12-09 • 01:00 PM
-                </p>
+            {/* Appointment History */}
+            <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
+                  <CalendarCheck2 className="h-3.5 w-3.5 text-[#159A9A]" />
+                  Appointment History
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B] text-[10.5px] font-semibold tabular-nums">
+                  {appointmentHistory.length}
+                </span>
               </div>
-              <StatusBadge status="Confirmed" variant="appointment" size="xs" />
+
+              {appointmentHistory.length === 0 ? (
+                <p className="text-xs text-[#62777D] py-3">
+                  No appointments scheduled for this patient.
+                </p>
+              ) : (
+                <>
+                  {(showAllApts
+                    ? appointmentHistory
+                    : appointmentHistory.slice(0, 4)
+                  ).map((apt, idx) => {
+                    const isOverdue =
+                      (apt.status === 'Confirmed' || apt.status === 'Pending') &&
+                      isSlotInPast(apt.appointmentDate, apt.timeSlot);
+                    return (
+                    <div
+                      key={apt._id}
+                      className="p-3.5 rounded-xl border border-[#DCEDEC] bg-white flex items-start justify-between gap-2"
+                    >
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-semibold text-[#17343D]">
+                            {apt.appointmentType || 'Consultation'}
+                          </p>
+                          {idx === 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#DDF3F2] text-[10px] font-semibold text-[#075B5B]">
+                              Latest
+                            </span>
+                          )}
+                          {isOverdue && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#FFF1E6] border border-[#F9CEB0] text-[10px] font-semibold text-[#B54708]">
+                              Overdue
+                            </span>
+                          )}
+                          {(apt.isRescheduled || (apt.rescheduleHistory?.length || 0) > 0) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#DDF3F2] border border-[#159A9A]/45 text-[10px] font-semibold text-[#075B5B]">
+                              Rescheduled
+                              {(apt.rescheduleHistory?.length || 0) > 1
+                                ? ` (${apt.rescheduleHistory.length}x)`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11.5px] text-[#62777D] mt-0.5">
+                          {apt.doctorId?.name || 'Doctor'} • Via{' '}
+                          {!apt.source || apt.source === 'Reception' ? 'Walk-in' : apt.source}
+                        </p>
+                        <p className="text-[11px] font-medium text-[#159A9A] mt-1 tabular-nums">
+                          {apt.appointmentDate} • {formatTime12h(apt.timeSlot)}
+                        </p>
+                        {(apt.rescheduleHistory?.length || 0) > 0 && (
+                          <div className="mt-1.5 space-y-1 border-l-2 border-[#BCE3E1] pl-2">
+                            {apt.rescheduleHistory.map((rs, rsIdx) => (
+                              <p
+                                key={rs.id || rsIdx}
+                                className="text-[10.5px] text-[#62777D] tabular-nums"
+                              >
+                                #{rsIdx + 1}: {rs.fromDate} {formatTime12h(rs.fromSlot)} →{' '}
+                                <span className="font-semibold text-[#075B5B]">
+                                  {rs.toDate} {formatTime12h(rs.toSlot)}
+                                </span>
+                                {rs.reason ? ` (${rs.reason})` : ''}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <StatusBadge
+                          status={apt.status}
+                          variant="appointment"
+                          size="xs"
+                        />
+                        <StatusBadge
+                          status={
+                            apt.paymentStatus === 'Paid'
+                              ? `Paid • ${apt.paymentMethod === 'Cash' ? 'Cash' : 'UPI'}`
+                              : 'Unpaid'
+                          }
+                          variant="payment"
+                          size="xs"
+                          showDot={false}
+                        />
+                      </div>
+                    </div>
+                    );
+                  })}
+                  {appointmentHistory.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllApts((prev) => !prev)}
+                      className="w-full py-1.5 text-xs font-semibold text-[#075B5B] hover:text-[#159A9A] cursor-pointer"
+                    >
+                      {showAllApts
+                        ? 'Show less'
+                        : `Show all (${appointmentHistory.length})`}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {/* Add / Edit Patient Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? 'Edit Patient Details' : 'Register New Patient'}
+        subtitle="Patient records are stored locally in frontend state."
+      >
+        <form onSubmit={handleSubmitPatient} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Full Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={formState.name}
+                onChange={(e) => setFormState({ ...formState, name: e.target.value })}
+                placeholder="e.g. Rajesh Nair"
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Mobile Number *
+              </label>
+              <input
+                type="text"
+                required
+                value={formState.phone}
+                onChange={(e) => setFormState({ ...formState, phone: e.target.value })}
+                placeholder="e.g. +91 98471 23489"
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Email Address
+              </label>
+              <input
+                type="email"
+                value={formState.email}
+                onChange={(e) => setFormState({ ...formState, email: e.target.value })}
+                placeholder="e.g. rajesh.nair@email.com"
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Age
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={150}
+                value={formState.age}
+                onChange={(e) => setFormState({ ...formState, age: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Gender
+              </label>
+              <select
+                value={formState.gender}
+                onChange={(e) => setFormState({ ...formState, gender: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              >
+                <option value="Female">Female</option>
+                <option value="Male">Male</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Blood Group
+              </label>
+              <select
+                value={formState.bloodGroup}
+                onChange={(e) =>
+                  setFormState({ ...formState, bloodGroup: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              >
+                <option value="">Not specified</option>
+                {BLOOD_GROUPS.map((bg) => (
+                  <option key={bg} value={bg}>
+                    {bg}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Registration Source
+              </label>
+              <select
+                value={formState.source}
+                onChange={(e) => setFormState({ ...formState, source: e.target.value })}
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              >
+                <option value="Walk-in">Walk-in</option>
+                <option value="Incoming Call">Incoming Call</option>
+                <option value="WhatsApp">WhatsApp</option>
+                <option value="Manual">Manual</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#62777D] mb-1">
+                Address
+              </label>
+              <input
+                type="text"
+                value={formState.address}
+                onChange={(e) => setFormState({ ...formState, address: e.target.value })}
+                placeholder="e.g. 42 MG Road, Ernakulam, Kochi"
+                className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#62777D] mb-1">
+              Patient Notes
+            </label>
+            <textarea
+              rows={2}
+              value={formState.notes}
+              onChange={(e) => setFormState({ ...formState, notes: e.target.value })}
+              placeholder="Allergies, follow-up instructions, or reception notes..."
+              className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A] resize-none"
+            />
+          </div>
+
+          {modalError && <p className="text-xs text-[#A83838]">{modalError}</p>}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 rounded-xl border border-[#DCEDEC] text-sm font-medium text-[#62777D] hover:bg-[#F1FAF9] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              {editingId ? 'Update Patient' : 'Register Patient'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Patient Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          setDeleteTarget(null);
+          setDeleteError('');
+        }}
+        title="Delete Patient Record?"
+        subtitle={
+          deleteTarget
+            ? `${deleteTarget.name} (${deleteTarget.patientCode || deleteTarget.phone})`
+            : ''
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#62777D] leading-relaxed">
+              This removes the patient from the directory. Patients with active Pending or Confirmed appointments cannot be deleted until those appointments are cancelled or completed.
+            </p>
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-[#FDECEC] border border-[#F6C8C8] text-xs text-[#A83838] font-medium">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError('');
+                }}
+                className="px-4 py-2 rounded-xl border border-[#DCEDEC] text-sm font-medium text-[#62777D] hover:bg-[#F1FAF9] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeletePatient}
+                className="px-4 py-2 rounded-xl bg-[#D95C5C] hover:bg-[#B84545] text-white text-sm font-medium transition-colors cursor-pointer"
+              >
+                Yes, Delete Patient
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

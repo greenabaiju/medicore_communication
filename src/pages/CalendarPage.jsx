@@ -1,14 +1,198 @@
-import React from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
   Stethoscope,
   Plus,
+  Pencil,
   Calendar as CalendarIcon,
 } from 'lucide-react';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import {
+  getTodayYmd,
+  formatTime12h,
+  formatLongDate,
+} from '../utils/formatters';
+import {
+  loadStore,
+  getAvailableSlotsForDoctorDate,
+  STORE_UPDATE_EVENT,
+} from '../data/dummyStore';
+
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function getPillColors(status) {
+  if (status === 'Confirmed') return 'bg-[#E5F5EE] text-[#116445]';
+  if (status === 'Pending') return 'bg-[#FDF4E3] text-[#9A6B16]';
+  if (status === 'Cancelled') return 'bg-[#FDECEC] text-[#A83838]';
+  if (status === 'No-Show') return 'bg-[#FFF1E6] text-[#B54708]';
+  return 'bg-[#DDF3F2] text-[#075B5B]';
+}
+
+function toYmd(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export function CalendarPage() {
+  const navigate = useNavigate();
+
+  const todayYmd = getTodayYmd();
+  const [store, setStore] = useState(loadStore);
+  const [viewMode, setViewMode] = useState('month');
+  const [selectedDate, setSelectedDate] = useState(todayYmd);
+  const [cursorYear, setCursorYear] = useState(() => new Date().getFullYear());
+  const [cursorMonth, setCursorMonth] = useState(() => new Date().getMonth() + 1);
+  const [doctorFilter, setDoctorFilter] = useState('');
+
+  useEffect(() => {
+    const sync = () => setStore(loadStore());
+    window.addEventListener(STORE_UPDATE_EVENT, sync);
+    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
+  }, []);
+
+  const doctors = useMemo(
+    () => (store.doctors || []).filter((d) => d.isActive !== false),
+    [store.doctors]
+  );
+  const activeDoctorId = doctorFilter;
+
+  const scopedAppointments = useMemo(() => {
+    const all = store.appointments || [];
+    if (!activeDoctorId) return all;
+    return all.filter((a) => (a.doctorId?._id || a.doctorId) === activeDoctorId);
+  }, [store.appointments, activeDoctorId]);
+
+  const appointmentsByDate = useMemo(() => {
+    const map = {};
+    scopedAppointments.forEach((a) => {
+      if (!map[a.appointmentDate]) map[a.appointmentDate] = [];
+      map[a.appointmentDate].push(a);
+    });
+    Object.keys(map).forEach((k) => {
+      map[k].sort((a, b) => (a.timeSlot || '').localeCompare(b.timeSlot || ''));
+    });
+    return map;
+  }, [scopedAppointments]);
+
+  const handleNavigate = (direction) => {
+    if (direction === 'today') {
+      const now = new Date();
+      setCursorYear(now.getFullYear());
+      setCursorMonth(now.getMonth() + 1);
+      setSelectedDate(getTodayYmd());
+      return;
+    }
+
+    if (viewMode === 'month') {
+      const next = new Date(
+        cursorYear,
+        cursorMonth - 1 + (direction === 'next' ? 1 : -1),
+        1
+      );
+      setCursorYear(next.getFullYear());
+      setCursorMonth(next.getMonth() + 1);
+      setSelectedDate(toYmd(next));
+    } else if (viewMode === 'week') {
+      const [y, m, d] = selectedDate.split('-').map(Number);
+      const next = new Date(y, m - 1, d + (direction === 'next' ? 7 : -7));
+      setSelectedDate(toYmd(next));
+      setCursorYear(next.getFullYear());
+      setCursorMonth(next.getMonth() + 1);
+    } else {
+      const [y, m, d] = selectedDate.split('-').map(Number);
+      const next = new Date(y, m - 1, d + (direction === 'next' ? 1 : -1));
+      setSelectedDate(toYmd(next));
+      setCursorYear(next.getFullYear());
+      setCursorMonth(next.getMonth() + 1);
+    }
+  };
+
+  const monthHeading = useMemo(() => {
+    const date = new Date(cursorYear, cursorMonth - 1, 1);
+    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }, [cursorYear, cursorMonth]);
+
+  const monthCells = useMemo(() => {
+    const firstWeekday = new Date(cursorYear, cursorMonth - 1, 1).getDay();
+    const daysInMonth = new Date(cursorYear, cursorMonth, 0).getDate();
+    const cells = Array.from({ length: firstWeekday }, () => null);
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateStr = `${cursorYear}-${String(cursorMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      cells.push({
+        date: dateStr,
+        appointments: appointmentsByDate[dateStr] || [],
+      });
+    }
+    return cells;
+  }, [cursorYear, cursorMonth, appointmentsByDate]);
+
+  const weekView = useMemo(() => {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const anchor = new Date(y, m - 1, d);
+    const dow = anchor.getDay();
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    const monday = new Date(y, m - 1, d + diffToMon);
+    const days = [];
+    for (let offset = 0; offset < 7; offset += 1) {
+      const current = new Date(
+        monday.getFullYear(),
+        monday.getMonth(),
+        monday.getDate() + offset
+      );
+      const dateStr = toYmd(current);
+      const apts = appointmentsByDate[dateStr] || [];
+      const freeSlots = getAvailableSlotsForDoctorDate(store, activeDoctorId, dateStr);
+      days.push({
+        date: dateStr,
+        dayOfWeek: WEEKDAY_NAMES[current.getDay()],
+        appointments: apts,
+        bookedCount: apts.filter(
+          (a) => a.status !== 'Cancelled' && a.status !== 'No-Show'
+        ).length,
+        availableCount: freeSlots.length,
+      });
+    }
+    return {
+      weekStart: days[0]?.date || '',
+      weekEnd: days[6]?.date || '',
+      days,
+    };
+  }, [selectedDate, appointmentsByDate, store, activeDoctorId]);
+
+  const selectDateAndSyncMonth = (dateStr) => {
+    setSelectedDate(dateStr);
+    const [y, m] = dateStr.split('-').map(Number);
+    if (y && m) {
+      setCursorYear(y);
+      setCursorMonth(m);
+    }
+  };
+
+  const selectedAppointments = appointmentsByDate[selectedDate] || [];
+  const selectedBookedCount = selectedAppointments.filter(
+    (a) => a.status !== 'Cancelled' && a.status !== 'No-Show'
+  ).length;
+  const availableSlotList = useMemo(
+    () =>
+      getAvailableSlotsForDoctorDate(store, activeDoctorId, selectedDate).slice(
+        0,
+        12
+      ),
+    [store, activeDoctorId, selectedDate]
+  );
+
   return (
     <div className="space-y-6">
       {/* Header & View Controls */}
@@ -23,24 +207,43 @@ export function CalendarPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {doctors.length > 1 && (
+            <select
+              value={doctorFilter}
+              onChange={(e) => setDoctorFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-medium bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              aria-label="Filter calendar by doctor"
+            >
+              <option value="">All Doctors</option>
+              {doctors.map((doc) => (
+                <option key={doc._id} value={doc._id}>
+                  {doc.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* Prev / Today / Next */}
           <div className="inline-flex items-center bg-white border border-[#DCEDEC] rounded-xl p-1">
             <button
               type="button"
-              className="p-1.5 rounded-lg text-[#075B5B] hover:bg-[#E8F6F5]"
+              onClick={() => handleNavigate('prev')}
+              className="p-1.5 rounded-lg text-[#075B5B] hover:bg-[#E8F6F5] cursor-pointer"
               aria-label="Previous"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button
               type="button"
-              className="px-3 py-1 text-xs font-semibold text-[#17343D] hover:text-[#159A9A]"
+              onClick={() => handleNavigate('today')}
+              className="px-3 py-1 text-xs font-semibold text-[#17343D] hover:text-[#159A9A] cursor-pointer"
             >
               Today
             </button>
             <button
               type="button"
-              className="p-1.5 rounded-lg text-[#075B5B] hover:bg-[#E8F6F5]"
+              onClick={() => handleNavigate('next')}
+              className="p-1.5 rounded-lg text-[#075B5B] hover:bg-[#E8F6F5] cursor-pointer"
               aria-label="Next"
             >
               <ChevronRight className="h-4 w-4" />
@@ -49,38 +252,44 @@ export function CalendarPage() {
 
           {/* Day / Week / Month Switcher */}
           <div className="inline-flex items-center bg-white border border-[#DCEDEC] rounded-xl p-1">
-            <button
-              type="button"
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#62777D] hover:text-[#075B5B]"
-            >
-              Day View
-            </button>
-            <button
-              type="button"
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#62777D] hover:text-[#075B5B]"
-            >
-              Week View
-            </button>
-            <button
-              type="button"
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#159A9A] text-white"
-            >
-              Month View
-            </button>
+            {[
+              { id: 'day', label: 'Day View' },
+              { id: 'week', label: 'Week View' },
+              { id: 'month', label: 'Month View' },
+            ].map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setViewMode(v.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === v.id
+                    ? 'bg-[#159A9A] text-white'
+                    : 'text-[#62777D] hover:text-[#075B5B]'
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
 
       {/* Main Calendar Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Left/Main Month Grid */}
+        {/* Left/Main Calendar Area */}
         <div className="xl:col-span-8 hospital-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-[#DCEDEC]">
             <div className="flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] flex items-center justify-center">
                 <CalendarIcon className="h-4 w-4" />
               </div>
-              <h2 className="text-base font-bold text-[#17343D]">December 2026</h2>
+              <h2 className="text-base font-bold text-[#17343D]">
+                {viewMode === 'month'
+                  ? monthHeading
+                  : viewMode === 'week'
+                    ? `${weekView.weekStart} — ${weekView.weekEnd}`
+                    : formatLongDate(selectedDate)}
+              </h2>
             </div>
 
             {/* Status Legend */}
@@ -95,7 +304,7 @@ export function CalendarPage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#159A9A]" />
-                Rescheduled
+                Completed
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#D95C5C]" />
@@ -104,132 +313,201 @@ export function CalendarPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto -mx-5 px-5">
-            <div className="min-w-[620px]">
-              {/* Weekday Headers */}
-              <div className="grid grid-cols-7 gap-2 mb-2">
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Sun</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Mon</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Tue</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Wed</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Thu</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Fri</div>
-                <div className="text-center text-xs font-semibold text-[#62777D] py-1.5">Sat</div>
-              </div>
-
-              {/* December 2026 Day Grid */}
-              <div className="grid grid-cols-7 gap-2 tabular-nums">
-                <div className="h-24 rounded-xl bg-[#F1FAF9]/60 border border-transparent" />
-                <div className="h-24 rounded-xl bg-[#F1FAF9]/60 border border-transparent" />
-
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">1</span>
-                </div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">2</span>
-                </div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">3</span>
-                </div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">4</span>
+          {/* MONTH VIEW */}
+          {viewMode === 'month' && (
+            <div className="overflow-x-auto -mx-5 px-5">
+              <div className="min-w-[620px]">
+                <div className="grid grid-cols-7 gap-2 mb-2">
+                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                    <div
+                      key={d}
+                      className="text-center text-xs font-semibold text-[#62777D] py-1.5"
+                    >
+                      {d}
+                    </div>
+                  ))}
                 </div>
 
-                {/* Selected Date: Dec 5 */}
-                <div className="h-24 p-2 rounded-xl border bg-[#E8F6F5] border-[#159A9A] ring-1 ring-[#159A9A] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center bg-[#159A9A] text-white shrink-0">5</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">4 slots</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#E5F5EE] text-[#116445]">10:30 AM Eleanor</div>
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#E5F5EE] text-[#116445]">11:30 AM Aisha</div>
-                    <p className="text-[10px] text-[#62777D] px-1">+2 more</p>
-                  </div>
-                </div>
+                <div className="grid grid-cols-7 gap-2 tabular-nums">
+                  {monthCells.map((cell, idx) => {
+                    if (!cell) {
+                      return (
+                        <div
+                          key={`blank-${idx}`}
+                          className="h-24 rounded-xl bg-[#F1FAF9]/60 border border-transparent"
+                        />
+                      );
+                    }
+                    const dayNum = Number(cell.date.split('-')[2]);
+                    const isSelected = cell.date === selectedDate;
+                    const isToday = cell.date === todayYmd;
+                    const apts = cell.appointments || [];
+                    const activeCount = apts.filter(
+                      (a) => a.status !== 'Cancelled' && a.status !== 'No-Show'
+                    ).length;
 
-                {/* Dec 6 */}
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D] shrink-0">6</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">3 slots</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#FDF4E3] text-[#9A6B16]">10:00 AM Nadia</div>
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#FDF4E3] text-[#9A6B16]">02:00 PM Marcus</div>
-                    <p className="text-[10px] text-[#62777D] px-1">+1 more</p>
-                  </div>
-                </div>
+                    return (
+                      <button
+                        key={cell.date}
+                        type="button"
+                        onClick={() => selectDateAndSyncMonth(cell.date)}
+                        className={`h-24 p-2 rounded-xl border text-left flex flex-col justify-between transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#E8F6F5] border-[#159A9A] ring-1 ring-[#159A9A]'
+                            : 'bg-white border-[#DCEDEC] hover:border-[#159A9A]/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 w-full">
+                          <span
+                            className={`h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center shrink-0 ${
+                              isSelected || isToday
+                                ? 'bg-[#159A9A] text-white'
+                                : 'text-[#17343D]'
+                            }`}
+                          >
+                            {dayNum}
+                          </span>
+                          {activeCount > 0 && (
+                            <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">
+                              {activeCount} slot{activeCount === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
 
-                {/* Dec 7 */}
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D] shrink-0">7</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">2 slots</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#DDF3F2] text-[#075B5B]">09:30 AM Robert</div>
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#E5F5EE] text-[#116445]">11:00 AM Hannah</div>
-                  </div>
+                        <div className="space-y-1 overflow-hidden w-full">
+                          {apts.slice(0, 2).map((a) => (
+                            <div
+                              key={a._id}
+                              className={`text-[10px] font-medium px-1.5 py-0.5 rounded truncate ${getPillColors(a.status)}`}
+                            >
+                              {formatTime12h(a.timeSlot)} {a.patientId?.name?.split(' ')[0] || ''}
+                            </div>
+                          ))}
+                          {apts.length > 2 && (
+                            <p className="text-[10px] text-[#62777D] px-1">
+                              +{apts.length - 2} more
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-
-                {/* Dec 8 */}
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D] shrink-0">8</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">1 slot</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#FDF4E3] text-[#9A6B16]">10:00 AM Chris</div>
-                  </div>
-                </div>
-
-                {/* Dec 9 */}
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D] shrink-0">9</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">1 slot</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#E5F5EE] text-[#116445]">01:00 PM Eleanor</div>
-                  </div>
-                </div>
-
-                {/* Dec 10 */}
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC] flex flex-col justify-between">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D] shrink-0">10</span>
-                    <span className="text-[10px] font-semibold text-[#075B5B] whitespace-nowrap">1 slot</span>
-                  </div>
-                  <div className="space-y-1 overflow-hidden">
-                    <div className="text-[10px] font-medium px-1.5 py-0.5 rounded truncate bg-[#DDF3F2] text-[#075B5B]">03:00 PM Aisha</div>
-                  </div>
-                </div>
-
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">11</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">12</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">13</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">14</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">15</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">16</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">17</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">18</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">19</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">20</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">21</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">22</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">23</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">24</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">25</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">26</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">27</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">28</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">29</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">30</span></div>
-                <div className="h-24 p-2 rounded-xl border bg-white border-[#DCEDEC]"><span className="h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center text-[#17343D]">31</span></div>
               </div>
             </div>
-          </div>
+          )}
+
+          {/* WEEK VIEW */}
+          {viewMode === 'week' && (
+            <div className="overflow-x-auto -mx-5 px-5">
+              <div className="grid grid-cols-7 gap-2.5 min-w-[700px]">
+                {weekView.days.map((day) => {
+                  const isSelected = day.date === selectedDate;
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      onClick={() => selectDateAndSyncMonth(day.date)}
+                      className={`p-3 rounded-xl border text-left flex flex-col gap-2 min-h-[220px] cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#E8F6F5] border-[#159A9A] ring-1 ring-[#159A9A]'
+                          : 'bg-white border-[#DCEDEC] hover:border-[#159A9A]/60'
+                      }`}
+                    >
+                      <div className="border-b border-[#DCEDEC] pb-2">
+                        <p className="text-[11px] font-semibold text-[#62777D]">
+                          {day.dayOfWeek.slice(0, 3)}
+                        </p>
+                        <p className="text-sm font-bold text-[#17343D] tabular-nums">
+                          {day.date.slice(5)}
+                        </p>
+                        <p className="text-[10px] text-[#075B5B] font-medium mt-0.5">
+                          {day.bookedCount} booked • {day.availableCount} free
+                        </p>
+                      </div>
+                      <div className="space-y-1.5 flex-1">
+                        {day.appointments.length === 0 ? (
+                          <p className="text-[11px] text-[#62777D]">No bookings</p>
+                        ) : (
+                          day.appointments.map((a) => (
+                            <div
+                              key={a._id}
+                              className={`text-[10.5px] font-medium px-2 py-1 rounded-lg ${getPillColors(a.status)}`}
+                            >
+                              <p className="font-semibold">{formatTime12h(a.timeSlot)}</p>
+                              <p className="truncate">{a.patientId?.name || 'Patient'}</p>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* DAY VIEW */}
+          {viewMode === 'day' && (
+            <div className="space-y-3">
+              {selectedAppointments.length === 0 ? (
+                <div className="py-12 text-center text-sm text-[#62777D]">
+                  No appointments scheduled for this date.
+                </div>
+              ) : (
+                selectedAppointments.map((apt) => (
+                  <div
+                    key={apt._id}
+                    className="p-4 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-[#DDF3F2] text-[#075B5B] text-xs font-bold tabular-nums">
+                          {formatTime12h(apt.timeSlot)}
+                        </span>
+                        <span className="text-xs font-mono text-[#62777D]">
+                          {apt.appointmentNumber}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-[#17343D]">
+                        {apt.patientId?.name || 'Patient'} ({apt.patientId?.phone || ''})
+                      </p>
+                      <p className="text-xs text-[#62777D] flex items-center gap-1.5">
+                        <Stethoscope className="h-3.5 w-3.5 text-[#159A9A]" />
+                        {apt.doctorId?.name || 'Doctor'} • {apt.appointmentType}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <StatusBadge
+                        status={
+                          apt.paymentStatus === 'Paid'
+                            ? `Paid • ${apt.paymentMethod === 'Cash' ? 'Cash' : 'UPI'}`
+                            : 'Unpaid'
+                        }
+                        variant="payment"
+                        size="xs"
+                        showDot={false}
+                      />
+                      <StatusBadge status={apt.status} variant="appointment" />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/appointments?highlightAptId=${encodeURIComponent(apt._id)}`
+                          )
+                        }
+                        title={`Edit ${apt.patientId?.name || 'patient'} appointment`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#DDF3F2] hover:bg-[#159A9A] border border-[#159A9A]/60 text-[#075B5B] hover:text-white text-xs font-semibold transition-all cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Side Panel: Selected Date Slots & Details */}
@@ -240,11 +518,11 @@ export function CalendarPage() {
                 Selected Date
               </p>
               <h3 className="text-base font-bold text-[#17343D] mt-0.5">
-                Sat, December 5, 2026
+                {formatLongDate(selectedDate)}
               </h3>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold tabular-nums">
-              4 Booked
+              {selectedBookedCount} Booked
             </span>
           </div>
 
@@ -255,95 +533,104 @@ export function CalendarPage() {
                 Scheduled Appointments
               </p>
               <div className="space-y-2.5">
-                <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#075B5B] tabular-nums">10:30 AM</span>
-                    <StatusBadge status="Confirmed" variant="appointment" size="xs" />
-                  </div>
-                  <p className="text-sm font-semibold text-[#17343D]">Eleanor Vance</p>
-                  <p className="text-xs text-[#62777D] flex items-center gap-1.5">
-                    <Stethoscope className="h-3.5 w-3.5 text-[#159A9A]" />
-                    Dr. Priya Nair • Cardiology Checkup
+                {selectedAppointments.length === 0 ? (
+                  <p className="text-xs text-[#62777D] py-3">
+                    No consultations booked on this date.
                   </p>
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#075B5B] tabular-nums">11:30 AM</span>
-                    <StatusBadge status="Confirmed" variant="appointment" size="xs" />
-                  </div>
-                  <p className="text-sm font-semibold text-[#17343D]">Aisha Patel</p>
-                  <p className="text-xs text-[#62777D] flex items-center gap-1.5">
-                    <Stethoscope className="h-3.5 w-3.5 text-[#159A9A]" />
-                    Dr. Rachel Thompson • Annual Health Screening
-                  </p>
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#075B5B] tabular-nums">02:30 PM</span>
-                    <StatusBadge status="Confirmed" variant="appointment" size="xs" />
-                  </div>
-                  <p className="text-sm font-semibold text-[#17343D]">Sophia Kim</p>
-                  <p className="text-xs text-[#62777D] flex items-center gap-1.5">
-                    <Stethoscope className="h-3.5 w-3.5 text-[#159A9A]" />
-                    Dr. Daniel Okafor • Pediatric Checkup
-                  </p>
-                </div>
-
-                <div className="p-3.5 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#075B5B] tabular-nums">04:00 PM</span>
-                    <StatusBadge status="Cancelled" variant="appointment" size="xs" />
-                  </div>
-                  <p className="text-sm font-semibold text-[#17343D]">Liam Henderson</p>
-                  <p className="text-xs text-[#62777D] flex items-center gap-1.5">
-                    <Stethoscope className="h-3.5 w-3.5 text-[#159A9A]" />
-                    Dr. Arjun Mehta • Orthopedic Evaluation
-                  </p>
-                </div>
+                ) : (
+                  selectedAppointments.map((apt) => (
+                    <div
+                      key={apt._id}
+                      className="p-3.5 rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#075B5B] tabular-nums">
+                          {formatTime12h(apt.timeSlot)}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge
+                            status={
+                              apt.paymentStatus === 'Paid'
+                                ? `Paid • ${apt.paymentMethod === 'Cash' ? 'Cash' : 'UPI'}`
+                                : 'Unpaid'
+                            }
+                            variant="payment"
+                            size="xs"
+                            showDot={false}
+                          />
+                          <StatusBadge
+                            status={apt.status}
+                            variant="appointment"
+                            size="xs"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-sm font-semibold text-[#17343D]">
+                        {apt.patientId?.name || 'Patient'}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <p className="text-xs text-[#62777D] flex items-center gap-1.5 min-w-0 truncate">
+                          <Stethoscope className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                          <span className="truncate">
+                            {apt.doctorId?.name || 'Doctor'} • {apt.appointmentType}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(
+                              `/appointments?highlightAptId=${encodeURIComponent(apt._id)}`
+                            )
+                          }
+                          title={`Open and edit ${apt.patientId?.name || 'patient'} in Appointments`}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#DDF3F2] hover:bg-[#159A9A] border border-[#159A9A]/60 text-[#075B5B] hover:text-white text-[11px] font-semibold transition-all cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
             {/* Available Future Slots */}
             <div>
               <p className="text-xs font-semibold text-[#075B5B] uppercase tracking-wider mb-2.5">
-                Available Slots
+                Available Slots ({availableSlotList.length})
               </p>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>09:00 AM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>09:30 AM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>10:00 AM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>11:00 AM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>01:00 PM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>02:00 PM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>03:00 PM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-                <button type="button" className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums">
-                  <span>04:30 PM</span>
-                  <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
-                </button>
-              </div>
+              {selectedDate < todayYmd ? (
+                <p className="text-xs text-[#62777D]">
+                  Past date — no open slots available for booking.
+                </p>
+              ) : doctors.length === 0 ? (
+                <p className="text-xs text-[#9A6B16]">
+                  No active doctors available. Activate a doctor in Staff Management to enable slots.
+                </p>
+              ) : availableSlotList.length === 0 ? (
+                <p className="text-xs text-[#62777D]">
+                  No open slots remaining for this date.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {availableSlotList.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/appointments?date=${encodeURIComponent(selectedDate)}&slot=${encodeURIComponent(slot)}`
+                        )
+                      }
+                      className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums cursor-pointer"
+                    >
+                      <span>{formatTime12h(slot)}</span>
+                      <Plus className="h-3.5 w-3.5 text-[#159A9A]" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

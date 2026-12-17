@@ -6,7 +6,7 @@ import { Topbar } from './Topbar';
 export function Layout() {
   return (
     <div className="min-h-screen bg-[#F1FAF9] text-[#17343D]">
-      {/* Pure CSS mobile drawer toggle — no JavaScript state */}
+      {/* Pure CSS mobile drawer toggle */}
       <input type="checkbox" id="sidebar-toggle" className="peer hidden" />
 
       <Sidebar />

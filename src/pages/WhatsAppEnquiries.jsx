@@ -1,372 +1,402 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  Search,
-  Send,
-  Phone,
-  Calendar,
-  Stethoscope,
+  MessageSquare,
+  ArrowDownLeft,
+  CalendarCheck2,
   Clock,
-  CheckCircle2,
+  Search,
+  CalendarPlus,
 } from 'lucide-react';
+import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
-import { WorkflowTracker } from '../components/ui/WorkflowTracker';
+import { Modal } from '../components/ui/Modal';
+import { getInitials, getTodayYmd } from '../utils/formatters';
+import {
+  loadStore,
+  mutateStore,
+  namesMatch,
+  phonesMatch,
+  STORE_UPDATE_EVENT,
+} from '../data/dummyStore';
 
 export function WhatsAppEnquiries() {
+  const navigate = useNavigate();
+  const [messages, setMessages] = useState(
+    () => (loadStore().whatsappMessages || []).filter((m) => m.type !== 'Outgoing')
+  );
+  const [searchTerm, setSearchTerm] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All Statuses');
+  const [toggleBookingTarget, setToggleBookingTarget] = useState(null);
+  const [expandedMsgIds, setExpandedMsgIds] = useState({});
+
+  useEffect(() => {
+    const sync = () =>
+      setMessages(
+        (loadStore().whatsappMessages || []).filter((m) => m.type !== 'Outgoing')
+      );
+    window.addEventListener(STORE_UPDATE_EVENT, sync);
+    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
+  }, []);
+
+  const toggleExpandMessage = (id) => {
+    setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleRequestToggleAppointmentBooked = (msg) => {
+    if (msg.appointmentBooked && msg.appointmentNumber) {
+      return;
+    }
+    setToggleBookingTarget(msg);
+  };
+
+  const handleConfirmToggleAppointmentBooked = () => {
+    if (!toggleBookingTarget) return;
+    const msg = toggleBookingTarget;
+    const nextValue = !msg.appointmentBooked;
+    mutateStore((store) => ({
+      ...store,
+      whatsappMessages: (store.whatsappMessages || []).map((m) =>
+        m.id === msg.id
+          ? {
+              ...m,
+              appointmentBooked: nextValue,
+              appointmentNumber: nextValue ? m.appointmentNumber || null : null,
+            }
+          : m
+      ),
+    }));
+    setToggleBookingTarget(null);
+  };
+
+  const handleBookFromWhatsApp = (msg) => {
+    const store = loadStore();
+    const existingPatient = (store.patients || []).find(
+      (p) =>
+        (msg.patientId && p._id === msg.patientId) ||
+        phonesMatch(p.phone, msg.phone) ||
+        namesMatch(p.name, msg.patientName)
+    );
+
+    if (existingPatient) {
+      if (msg.patientId !== existingPatient._id) {
+        mutateStore((current) => ({
+          ...current,
+          whatsappMessages: (current.whatsappMessages || []).map((m) =>
+            m.id === msg.id
+              ? {
+                  ...m,
+                  patientId: existingPatient._id,
+                  patientCode: existingPatient.patientCode,
+                  patientName: existingPatient.name,
+                  phone: existingPatient.phone,
+                }
+              : m
+          ),
+        }));
+      }
+      navigate(
+        `/appointments?patientId=${encodeURIComponent(existingPatient._id)}&source=WhatsApp&refId=${encodeURIComponent(msg.id)}`
+      );
+      return;
+    }
+
+    navigate(
+      `/appointments?newCallerName=${encodeURIComponent(msg.patientName || '')}&newCallerPhone=${encodeURIComponent(msg.phone || '')}&source=WhatsApp&refId=${encodeURIComponent(msg.id)}`
+    );
+  };
+
+  const filteredMessages = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return messages.filter((item) => {
+      if (statusFilter === 'Booked' && !item.appointmentBooked) return false;
+      if (statusFilter === 'Not Booked' && item.appointmentBooked) return false;
+      if (dateFilter && item.date !== dateFilter) return false;
+      if (q) {
+        const matchesPhone = String(item.phone || '').toLowerCase().includes(q);
+        const matchesName = String(item.patientName || '').toLowerCase().includes(q);
+        const matchesId = String(item.id || '').toLowerCase().includes(q);
+        if (!matchesPhone && !matchesName && !matchesId) return false;
+      }
+      return true;
+    });
+  }, [messages, statusFilter, dateFilter, searchTerm]);
+
+  const todayYmd = getTodayYmd();
+
+  const summary = useMemo(() => {
+    const total = messages.length;
+    const todayCount = messages.filter((m) => m.date === todayYmd).length;
+    const booked = messages.filter((m) => m.appointmentBooked).length;
+    const notBooked = messages.filter((m) => !m.appointmentBooked).length;
+    return { total, todayCount, booked, notBooked };
+  }, [messages, todayYmd]);
+
   return (
-    <div className="space-y-5">
-      {/* Page Header & Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h1 className="text-[22px] sm:text-2xl font-bold tracking-[-0.02em] text-[#17343D]">
-            WhatsApp Inbox
+            WhatsApp Message Management
           </h1>
           <p className="text-sm text-[#62777D] mt-0.5">
-            Respond to patient WhatsApp messages and track appointment conversions.
+            Track incoming patient WhatsApp messages and convert enquiries into appointments.
           </p>
         </div>
+      </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          <div className="relative sm:w-60">
+      {/* 4 Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label="Total Incoming"
+          value={summary.total}
+          subtitle="All patient WhatsApp messages"
+          icon={MessageSquare}
+          accent="teal"
+        />
+        <StatCard
+          label="Received Today"
+          value={summary.todayCount}
+          subtitle="New messages logged today"
+          icon={ArrowDownLeft}
+          accent="blue"
+        />
+        <StatCard
+          label="Booked"
+          value={summary.booked}
+          subtitle="Appointments scheduled"
+          icon={CalendarCheck2}
+          accent="green"
+        />
+        <StatCard
+          label="Not Booked"
+          value={summary.notBooked}
+          subtitle="Awaiting appointment booking"
+          icon={Clock}
+          accent="orange"
+        />
+      </div>
+
+      {/* Filters & Full-Width Incoming WhatsApp Message Table */}
+      <div className="hospital-card p-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
             <Search className="h-4 w-4 text-[#075B5B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search patient or message..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search phone number, patient name, or ID..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:bg-white focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
             />
           </div>
 
-          <select
-            defaultValue="all"
-            className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
-            aria-label="Filter by date"
-          >
-            <option value="all">All Dates</option>
-            <option value="2026-12-05">Today (Dec 05)</option>
-            <option value="2026-12-04">Yesterday (Dec 04)</option>
-            <option value="2026-12-03">Dec 03, 2026</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              aria-label="Filter by date"
+            />
 
-          <select
-            defaultValue="All Statuses"
-            className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
-            aria-label="Filter by enquiry status"
-          >
-            <option value="All Statuses">All Statuses</option>
-            <option value="Unread">Unread</option>
-            <option value="Replied">Replied</option>
-            <option value="Pending Reply">Pending Reply</option>
-            <option value="Read">Read</option>
-            <option value="Appointment Booked">Appointment Booked</option>
-          </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
+              aria-label="Filter by status"
+            >
+              <option value="All Statuses">All Statuses</option>
+              <option value="Booked">Booked</option>
+              <option value="Not Booked">Not Booked</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Full-Width Message Records Table */}
+        <div className="overflow-x-auto -mx-5 px-5">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-y border-[#DCEDEC] bg-[#F1FAF9] text-[11px] font-semibold uppercase tracking-wider text-[#62777D]">
+                <th className="py-3 px-3">Message ID</th>
+                <th className="py-3 px-3">Patient</th>
+                <th className="py-3 px-3">Incoming Message</th>
+                <th className="py-3 px-3">Date &amp; Time</th>
+                <th className="py-3 px-3 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#DCEDEC] text-sm">
+              {filteredMessages.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-10 text-center text-xs text-[#62777D]">
+                    No incoming WhatsApp messages match the selected filters.
+                  </td>
+                </tr>
+              ) : (
+                filteredMessages.map((msg) => (
+                  <tr
+                    key={msg.id}
+                    className="hover:bg-[#F1FAF9] transition-colors"
+                  >
+                    <td className="py-3.5 px-3 whitespace-nowrap">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
+                        {msg.id}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 whitespace-nowrap">
+                      <div className="flex items-center gap-3">
+                        <div className="h-8 w-8 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
+                          {getInitials(msg.patientName)}
+                        </div>
+                        <div>
+                          <p className="font-medium text-[#17343D] leading-snug">
+                            {msg.patientName}
+                          </p>
+                          <p className="text-xs text-[#62777D] tabular-nums">
+                            {msg.phone}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 max-w-lg">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandMessage(msg.id)}
+                        className="text-left group cursor-pointer w-full"
+                        title={
+                          expandedMsgIds[msg.id]
+                            ? 'Click to collapse message'
+                            : 'Click to view full message'
+                        }
+                      >
+                        <p
+                          className={`text-xs text-[#17343D] leading-relaxed ${
+                            expandedMsgIds[msg.id] ? '' : 'line-clamp-2'
+                          }`}
+                        >
+                          {msg.message}
+                        </p>
+                        {String(msg.message || '').length > 85 && (
+                          <span className="text-[11px] font-medium text-[#159A9A] group-hover:underline">
+                            {expandedMsgIds[msg.id] ? 'Show less' : 'Read full message'}
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                    <td className="py-3.5 px-3 whitespace-nowrap tabular-nums">
+                      <p className="text-[#17343D] text-xs font-medium">
+                        {msg.date}
+                      </p>
+                      <p className="text-[#62777D] text-xs">{msg.time}</p>
+                    </td>
+                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <div className="flex flex-col items-end gap-1">
+                          {msg.appointmentBooked && msg.appointmentNumber ? (
+                            <span
+                              title={`Linked to appointment ${msg.appointmentNumber}. Manage from Appointments.`}
+                              className="inline-flex"
+                            >
+                              <StatusBadge status="Booked" variant="appointment" />
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestToggleAppointmentBooked(msg)}
+                              title="Click to update manual booking status"
+                              className="cursor-pointer"
+                            >
+                              <StatusBadge
+                                status={msg.appointmentBooked ? 'Booked' : 'Not Booked'}
+                                variant="appointment"
+                              />
+                            </button>
+                          )}
+                          {msg.appointmentBooked && msg.appointmentNumber && (
+                            <span className="text-[11px] font-mono text-[#075B5B]">
+                              {msg.appointmentNumber}
+                            </span>
+                          )}
+                        </div>
+                        {!msg.appointmentBooked && (
+                          <button
+                            type="button"
+                            onClick={() => handleBookFromWhatsApp(msg)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#159A9A] hover:bg-[#075B5B] text-white text-xs font-medium transition-colors cursor-pointer"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5" />
+                            Book
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Two-Column WhatsApp Interface */}
-      <div className="hospital-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
-        {/* Left Panel: Patient Conversation List */}
-        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#DCEDEC] flex flex-col max-h-[360px] lg:max-h-[680px]">
-          <div className="px-4 py-3.5 border-b border-[#DCEDEC] flex items-center justify-between bg-[#F1FAF9]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#075B5B]">
-              Conversations (6)
-            </span>
-            <span className="text-xs text-[#159A9A] font-semibold">3 Unread</span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-[#DCEDEC]">
-            {/* Conversation 1 (Selected) */}
-            <div className="p-4 text-left bg-[#E8F6F5] border-l-[3px] border-l-[#159A9A]">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    EV
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Eleanor Vance</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 234-8910</p>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#62777D] shrink-0">09:24 AM</span>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Thank you! I have received the confirmation for 10:30 AM.
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Appointment Booked" variant="enquiry" size="xs" />
-                <StatusBadge status="Booked" variant="appointment" size="xs" />
-              </div>
-            </div>
-
-            {/* Conversation 2 */}
-            <div className="p-4 text-left hover:bg-[#F1FAF9] transition-colors">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    NA
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Nadia Al-Mansoor</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 663-9120</p>
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <span className="text-[11px] text-[#62777D]">09:58 AM</span>
-                  <span className="h-5 min-w-[20px] px-1.5 rounded-full bg-[#159A9A] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
-                    2
-                  </span>
-                </div>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Hi, is Dr. Rachel Thompson available tomorrow morning?
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Unread" variant="enquiry" size="xs" />
-                <StatusBadge status="Pending" variant="appointment" size="xs" />
-              </div>
-            </div>
-
-            {/* Conversation 3 */}
-            <div className="p-4 text-left hover:bg-[#F1FAF9] transition-colors">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    HL
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Hannah Lindqvist</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 745-3328</p>
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <span className="text-[11px] text-[#62777D]">08:47 AM</span>
-                  <span className="h-5 min-w-[20px] px-1.5 rounded-full bg-[#159A9A] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
-                    1
-                  </span>
-                </div>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Could you share the consultation fee for dermatology patch testing?
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Pending Reply" variant="enquiry" size="xs" />
-                <StatusBadge status="Not Booked" variant="appointment" size="xs" />
-              </div>
-            </div>
-
-            {/* Conversation 4 */}
-            <div className="p-4 text-left hover:bg-[#F1FAF9] transition-colors">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    SK
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Sophia Kim</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 304-7782</p>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#62777D] shrink-0">Yesterday</span>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Great, we will bring the immunization booklet at 2:30 PM.
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Replied" variant="enquiry" size="xs" />
-                <StatusBadge status="Booked" variant="appointment" size="xs" />
-              </div>
-            </div>
-
-            {/* Conversation 5 */}
-            <div className="p-4 text-left hover:bg-[#F1FAF9] transition-colors">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    MS
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Marcus Sterling</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 389-1204</p>
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <span className="text-[11px] text-[#62777D]">Yesterday</span>
-                  <span className="h-5 min-w-[20px] px-1.5 rounded-full bg-[#159A9A] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
-                    1
-                  </span>
-                </div>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Please let me know if an afternoon slot opens with Dr. Mehta.
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Unread" variant="enquiry" size="xs" />
-                <StatusBadge status="Pending" variant="appointment" size="xs" />
-              </div>
-            </div>
-
-            {/* Conversation 6 */}
-            <div className="p-4 text-left hover:bg-[#F1FAF9] transition-colors">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
-                    RG
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#17343D] truncate">Robert Gallagher</p>
-                    <p className="text-[11px] text-[#62777D] tabular-nums">+1 (555) 891-4470</p>
-                  </div>
-                </div>
-                <span className="text-[11px] text-[#62777D] shrink-0">Dec 03</span>
-              </div>
-              <p className="mt-2.5 text-xs text-[#62777D] line-clamp-1">
-                Received the updated Dec 7 schedule. Thanks!
-              </p>
-              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <StatusBadge status="Read" variant="enquiry" size="xs" />
-                <StatusBadge status="Rescheduled" variant="appointment" size="xs" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Panel: Selected Conversation + Appointment Tracking */}
-        <div className="lg:col-span-8 flex flex-col max-h-[680px]">
-          {/* Conversation Header */}
-          <div className="px-5 py-4 border-b border-[#DCEDEC] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-full bg-[#075B5B] text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                EV
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-sm font-bold text-[#17343D]">Eleanor Vance</h2>
-                  <span className="text-xs text-[#62777D]">PT-10421</span>
-                </div>
-                <p className="text-xs text-[#62777D] flex items-center gap-1.5 mt-0.5 flex-wrap">
-                  <Phone className="h-3 w-3 text-[#159A9A]" />
-                  <span>+1 (555) 234-8910</span>
-                  <span>• eleanor.vance@email.com</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <select
-                defaultValue="Appointment Booked"
-                className="px-2.5 py-1.5 text-xs font-medium bg-[#F1FAF9] border border-[#DCEDEC] rounded-lg text-[#17343D] focus:outline-none focus:border-[#159A9A]"
-                aria-label="Enquiry status"
-              >
-                <option value="Unread">Enquiry: Unread</option>
-                <option value="Replied">Enquiry: Replied</option>
-                <option value="Pending Reply">Enquiry: Pending Reply</option>
-                <option value="Read">Enquiry: Read</option>
-                <option value="Appointment Booked">Enquiry: Appointment Booked</option>
-              </select>
-
-              <select
-                defaultValue="Booked"
-                className="px-2.5 py-1.5 text-xs font-medium bg-[#DDF3F2] border border-[#BCE3E1] rounded-lg text-[#075B5B] focus:outline-none focus:border-[#159A9A]"
-                aria-label="Appointment status"
-              >
-                <option value="Booked">Appt: Booked</option>
-                <option value="Pending">Appt: Pending</option>
-                <option value="Not Booked">Appt: Not Booked</option>
-                <option value="Cancelled">Appt: Cancelled</option>
-                <option value="Rescheduled">Appt: Rescheduled</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Appointment Status Workflow + Patient Appointment Details */}
-          <div className="px-5 py-3.5 border-b border-[#DCEDEC] bg-[#F1FAF9] space-y-3">
-            <WorkflowTracker channel="whatsapp" />
-
-            <div className="rounded-xl bg-white border border-[#DCEDEC] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-lg bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] flex items-center justify-center shrink-0">
-                  <Calendar className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-semibold text-[#17343D]">
-                      Cardiology Checkup
-                    </p>
-                    <StatusBadge status="Booked" variant="appointment" size="xs" />
-                  </div>
-                  <p className="text-xs text-[#62777D] flex items-center gap-2 flex-wrap mt-0.5">
-                    <span className="inline-flex items-center gap-1">
-                      <Stethoscope className="h-3 w-3 text-[#159A9A]" />
-                      Dr. Priya Nair
-                    </span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Clock className="h-3 w-3 text-[#159A9A]" />
-                      2026-12-05 at 10:30 AM
-                    </span>
-                  </p>
-                </div>
-              </div>
-
+      {/* Confirm Manual Appointment Status Change Modal */}
+      <Modal
+        open={Boolean(toggleBookingTarget)}
+        onClose={() => setToggleBookingTarget(null)}
+        title={
+          toggleBookingTarget?.appointmentBooked
+            ? 'Mark Message as Not Booked?'
+            : 'Mark Message as Booked Manually?'
+        }
+        subtitle={
+          toggleBookingTarget
+            ? `${toggleBookingTarget.patientName} (${toggleBookingTarget.id})`
+            : ''
+        }
+      >
+        {toggleBookingTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#62777D] leading-relaxed">
+              {toggleBookingTarget.appointmentBooked
+                ? 'This WhatsApp record was manually marked as Booked (no linked Appointment ID). Do you want to revert it to Not Booked?'
+                : 'To schedule an actual consultation and auto-link an Appointment ID, click "Book Appointment" below. Or you can mark this message as Booked manually without creating a slot.'}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E5F5EE] border border-[#C2E6D6] text-[#116445] text-xs font-medium shrink-0"
+                onClick={() => setToggleBookingTarget(null)}
+                className="px-3.5 py-2 rounded-xl border border-[#DCEDEC] text-xs font-medium text-[#62777D] hover:bg-[#F1FAF9] cursor-pointer"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Confirmed
+                Cancel
+              </button>
+              {!toggleBookingTarget.appointmentBooked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = toggleBookingTarget;
+                    setToggleBookingTarget(null);
+                    handleBookFromWhatsApp(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-xs font-medium transition-colors cursor-pointer"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  Book Appointment
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleConfirmToggleAppointmentBooked}
+                className="px-3.5 py-2 rounded-xl border border-[#BCE3E1] bg-[#E8F6F5] hover:bg-[#DDF3F2] text-[#075B5B] text-xs font-semibold transition-colors cursor-pointer"
+              >
+                {toggleBookingTarget.appointmentBooked
+                  ? 'Yes, Mark Not Booked'
+                  : 'Mark Manually'}
               </button>
             </div>
           </div>
-
-          {/* Chat Messages Thread */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-3.5 bg-[#F1FAF9]/60">
-            <div className="flex justify-start">
-              <div className="max-w-[78%] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm leading-relaxed bg-white border border-[#DCEDEC] text-[#17343D] shadow-[0_1px_2px_rgba(23,52,61,0.04)]">
-                <p>Good morning! Can I confirm my appointment with Dr. Priya Nair today?</p>
-                <p className="text-[10px] mt-1 text-right text-[#62777D]">09:10 AM</p>
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <div className="max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-relaxed bg-[#159A9A] text-white shadow-[0_1px_2px_rgba(23,52,61,0.04)]">
-                <p>
-                  Good morning Ms. Vance! Yes, your Cardiology Checkup is confirmed for
-                  today at 10:30 AM in Wing B, Room 204.
-                </p>
-                <p className="text-[10px] mt-1 text-right text-white/80">09:18 AM</p>
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <div className="max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-relaxed bg-[#159A9A] text-white shadow-[0_1px_2px_rgba(23,52,61,0.04)]">
-                <p>Please arrive 15 minutes early with your previous ECG report.</p>
-                <p className="text-[10px] mt-1 text-right text-white/80">09:19 AM</p>
-              </div>
-            </div>
-
-            <div className="flex justify-start">
-              <div className="max-w-[78%] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm leading-relaxed bg-white border border-[#DCEDEC] text-[#17343D] shadow-[0_1px_2px_rgba(23,52,61,0.04)]">
-                <p>Thank you! I have received the confirmation for 10:30 AM.</p>
-                <p className="text-[10px] mt-1 text-right text-[#62777D]">09:24 AM</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Message Input & Send Button */}
-          <div className="p-4 border-t border-[#DCEDEC] bg-white flex items-center gap-3">
-            <input
-              type="text"
-              placeholder="Reply to Eleanor Vance..."
-              className="flex-1 min-w-0 px-4 py-2.5 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:bg-white focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
-            />
-            <button
-              type="button"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-medium transition-colors shrink-0"
-            >
-              <Send className="h-4 w-4" />
-              <span>Send</span>
-            </button>
-          </div>
-        </div>
-      </div>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -11,7 +11,9 @@ import { Appointments } from './pages/Appointments';
 import { CalendarPage } from './pages/CalendarPage';
 import { Reports } from './pages/Reports';
 import { SettingsPage } from './pages/SettingsPage';
+import { StaffManagement } from './pages/StaffManagement';
 import LoginPage from './pages/LoginPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
 
 function RoleDashboardRedirect() {
   const user = getStoredUser();
@@ -22,38 +24,43 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Default Login Page */}
+        {/* Default Login Page & Password Recovery */}
         <Route path="/" element={<LoginPage />} />
         <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
         {/* Protected Dashboard & CRM Routes */}
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
             <Route path="/dashboard" element={<RoleDashboardRedirect />} />
 
-            {/* Doctor-only routes */}
-            <Route element={<ProtectedRoute allowedRoles={['doctor']} />}>
+            {/* Admin / Doctor routes */}
+            <Route element={<ProtectedRoute allowedRoles={['admin', 'doctor']} />}>
+              <Route path="/admin/dashboard" element={<Dashboard />} />
               <Route path="/doctor/dashboard" element={<Dashboard />} />
+              <Route path="/staff" element={<StaffManagement />} />
+              <Route path="/settings" element={<SettingsPage />} />
             </Route>
 
-            {/* Receptionist-only routes */}
+            {/* Receptionist-only dashboard route */}
             <Route element={<ProtectedRoute allowedRoles={['receptionist']} />}>
               <Route path="/receptionist/dashboard" element={<Dashboard />} />
-              <Route path="/calls" element={<CallManagement />} />
-              <Route path="/whatsapp" element={<WhatsAppEnquiries />} />
             </Route>
 
             {/* Shared authenticated routes */}
             <Route
               element={
-                <ProtectedRoute allowedRoles={['doctor', 'receptionist']} />
+                <ProtectedRoute
+                  allowedRoles={['admin', 'doctor', 'receptionist']}
+                />
               }
             >
+              <Route path="/calls" element={<CallManagement />} />
+              <Route path="/whatsapp" element={<WhatsAppEnquiries />} />
               <Route path="/patients" element={<Patients />} />
               <Route path="/appointments" element={<Appointments />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/reports" element={<Reports />} />
-              <Route path="/settings" element={<SettingsPage />} />
             </Route>
           </Route>
         </Route>

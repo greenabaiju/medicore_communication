@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -8,21 +8,50 @@ import {
   CalendarCheck2,
   CalendarDays,
   BarChart3,
+  UserCog,
   Settings,
   LogOut,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
-import { getStoredUser, getRoleDashboardPath } from '../../utils/auth';
+import {
+  getStoredUser,
+  getRoleDashboardPath,
+  clearAuthSession,
+} from '../../utils/auth';
+import { loadStore, STORE_UPDATE_EVENT } from '../../data/dummyStore';
+
+function readSidebarBadges() {
+  const store = loadStore();
+  return {
+    unbookedCalls: (store.calls || []).filter((c) => !c.appointmentGiven).length,
+    unreadWhatsApp: (store.whatsappMessages || []).filter(
+      (m) => m.type !== 'Outgoing' && !m.appointmentBooked
+    ).length,
+  };
+}
 
 export function Sidebar() {
   const navigate = useNavigate();
   const user = getStoredUser();
   const dashboardPath = getRoleDashboardPath(user?.role);
-  const isReceptionist = user?.role === 'receptionist';
+
+  const [badges, setBadges] = useState(readSidebarBadges);
+
+  useEffect(() => {
+    const handleSync = () => setBadges(readSidebarBadges());
+    window.addEventListener(STORE_UPDATE_EVENT, handleSync);
+    return () => window.removeEventListener(STORE_UPDATE_EVENT, handleSync);
+  }, []);
+
+  const closeMobileDrawer = () => {
+    const toggle = document.getElementById('sidebar-toggle');
+    if (toggle) toggle.checked = false;
+  };
 
   const handleLogout = () => {
-    localStorage.removeItem('user');
+    closeMobileDrawer();
+    clearAuthSession();
     navigate('/', { replace: true });
   };
 
@@ -59,7 +88,12 @@ export function Sidebar() {
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-3.5 py-5 space-y-1">
+        <nav
+          onClick={(e) => {
+            if (e.target.closest('a')) closeMobileDrawer();
+          }}
+          className="flex-1 overflow-y-auto px-3.5 py-5 space-y-1"
+        >
           <p className="px-3 mb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#62777D]">
             Navigation
           </p>
@@ -84,69 +118,69 @@ export function Sidebar() {
             )}
           </NavLink>
 
-          {isReceptionist && (
-            <>
-              <NavLink
-                to="/calls"
-                className={({ isActive }) =>
-                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <span className="flex items-center gap-3 min-w-0">
-                      <PhoneCall
-                        className={`h-[17px] w-[17px] shrink-0 ${
-                          isActive ? 'text-white' : 'text-[#075B5B]'
-                        }`}
-                        strokeWidth={1.75}
-                      />
-                      <span className="truncate">Call Management</span>
-                    </span>
-                    <span
-                      className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-[#FDECEC] text-[#A83838]'
-                      }`}
-                    >
-                      2
-                    </span>
-                  </>
+          <NavLink
+            to="/calls"
+            className={({ isActive }) =>
+              `${baseLink} ${isActive ? activeLink : inactiveLink}`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <span className="flex items-center gap-3 min-w-0">
+                  <PhoneCall
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      isActive ? 'text-white' : 'text-[#075B5B]'
+                    }`}
+                    strokeWidth={1.75}
+                  />
+                  <span className="truncate">Call Management</span>
+                </span>
+                {badges.unbookedCalls > 0 && (
+                  <span
+                    className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-white text-[#075B5B] border border-[#DCEDEC]'
+                    }`}
+                  >
+                    {badges.unbookedCalls}
+                  </span>
                 )}
-              </NavLink>
+              </>
+            )}
+          </NavLink>
 
-              <NavLink
-                to="/whatsapp"
-                className={({ isActive }) =>
-                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <span className="flex items-center gap-3 min-w-0">
-                      <MessageSquare
-                        className={`h-[17px] w-[17px] shrink-0 ${
-                          isActive ? 'text-white' : 'text-[#075B5B]'
-                        }`}
-                        strokeWidth={1.75}
-                      />
-                      <span className="truncate">WhatsApp Inbox</span>
-                    </span>
-                    <span
-                      className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-white text-[#075B5B] border border-[#DCEDEC]'
-                      }`}
-                    >
-                      3
-                    </span>
-                  </>
+          <NavLink
+            to="/whatsapp"
+            className={({ isActive }) =>
+              `${baseLink} ${isActive ? activeLink : inactiveLink}`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <span className="flex items-center gap-3 min-w-0">
+                  <MessageSquare
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      isActive ? 'text-white' : 'text-[#075B5B]'
+                    }`}
+                    strokeWidth={1.75}
+                  />
+                  <span className="truncate">WhatsApp Management</span>
+                </span>
+                {badges.unreadWhatsApp > 0 && (
+                  <span
+                    className={`ml-2 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-white text-[#075B5B] border border-[#DCEDEC]'
+                    }`}
+                  >
+                    {badges.unreadWhatsApp}
+                  </span>
                 )}
-              </NavLink>
-            </>
-          )}
+              </>
+            )}
+          </NavLink>
 
           <NavLink
             to="/patients"
@@ -224,24 +258,47 @@ export function Sidebar() {
             )}
           </NavLink>
 
-          <NavLink
-            to="/settings"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? activeLink : inactiveLink}`
-            }
-          >
-            {({ isActive }) => (
-              <span className="flex items-center gap-3 min-w-0">
-                <Settings
-                  className={`h-[17px] w-[17px] shrink-0 ${
-                    isActive ? 'text-white' : 'text-[#075B5B]'
-                  }`}
-                  strokeWidth={1.75}
-                />
-                <span className="truncate">Settings</span>
-              </span>
-            )}
-          </NavLink>
+          {(user?.role === 'admin' || user?.role === 'doctor') && (
+            <>
+              <NavLink
+                to="/staff"
+                className={({ isActive }) =>
+                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
+                }
+              >
+                {({ isActive }) => (
+                  <span className="flex items-center gap-3 min-w-0">
+                    <UserCog
+                      className={`h-[17px] w-[17px] shrink-0 ${
+                        isActive ? 'text-white' : 'text-[#075B5B]'
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="truncate">Staff Management</span>
+                  </span>
+                )}
+              </NavLink>
+
+              <NavLink
+                to="/settings"
+                className={({ isActive }) =>
+                  `${baseLink} ${isActive ? activeLink : inactiveLink}`
+                }
+              >
+                {({ isActive }) => (
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Settings
+                      className={`h-[17px] w-[17px] shrink-0 ${
+                        isActive ? 'text-white' : 'text-[#075B5B]'
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="truncate">Settings</span>
+                  </span>
+                )}
+              </NavLink>
+            </>
+          )}
         </nav>
 
         {/* Bottom Sign Out */}
