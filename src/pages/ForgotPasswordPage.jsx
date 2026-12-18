@@ -51,7 +51,7 @@ function ForgotPasswordPage() {
   };
 
   return (
-    <div className="relative h-screen h-dvh flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-4">
+    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-2 sm:py-4">
       <video
         autoPlay
         muted
@@ -67,9 +67,9 @@ function ForgotPasswordPage() {
       <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70" />
 
       <div className="relative z-10 w-full max-w-5xl mx-auto">
-        <div className="text-center mb-5 sm:mb-6">
-          <div className="inline-flex items-center justify-center gap-4 sm:gap-5 px-2">
-            <div className="h-16 w-20 sm:h-20 sm:w-24 rounded-2xl bg-white/[0.09] border border-white/20 backdrop-blur-md p-2 flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.22)] shrink-0">
+        <div className="text-center mb-3 sm:mb-6">
+          <div className="inline-flex items-center justify-center gap-3 sm:gap-5 px-2">
+            <div className="h-12 w-14 sm:h-20 sm:w-24 rounded-xl sm:rounded-2xl bg-white/[0.09] border border-white/20 backdrop-blur-md p-1.5 sm:p-2 flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.22)] shrink-0">
               <img
                 src="/logo.png?v=2"
                 alt="Dr. Babu's Chest & Skin logo"
@@ -80,18 +80,18 @@ function ForgotPasswordPage() {
             <div className="hidden sm:block h-16 w-px bg-gradient-to-b from-transparent via-[#00F5D4]/60 to-transparent shrink-0" />
 
             <div className="text-left leading-none">
-              <p className="text-lg sm:text-[24px] font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight drop-shadow-[0_1px_10px_rgba(0,245,212,0.22)]">
+              <p className="text-base sm:text-[24px] font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight drop-shadow-[0_1px_10px_rgba(0,245,212,0.22)]">
                 Dr. Babu&apos;s
               </p>
-              <h1 className="text-3xl sm:text-[50px] font-extrabold tracking-[-0.03em] text-white leading-[1.03] drop-shadow-[0_2px_14px_rgba(0,0,0,0.25)]">
+              <h1 className="text-[26px] sm:text-[50px] font-extrabold tracking-[-0.03em] text-white leading-[1.03] drop-shadow-[0_2px_14px_rgba(0,0,0,0.25)]">
                 Chest &amp; Skin
               </h1>
-              <p className="text-[13px] sm:text-[19px] font-medium tracking-[0.045em] text-[#D4F5F2] mt-1">
+              <p className="text-[11.5px] sm:text-[19px] font-medium tracking-[0.045em] text-[#D4F5F2] mt-0.5 sm:mt-1">
                 Allergy Specialty Clinic
               </p>
             </div>
           </div>
-          <div className="w-28 h-[2px] bg-gradient-to-r from-transparent via-[#00F5D4] to-transparent mx-auto mt-3.5" />
+          <div className="w-24 sm:w-28 h-[2px] bg-gradient-to-r from-transparent via-[#00F5D4] to-transparent mx-auto mt-2.5 sm:mt-3.5" />
         </div>
 
         <div className="w-full max-w-[390px] mx-auto">
