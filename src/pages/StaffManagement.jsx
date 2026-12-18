@@ -215,7 +215,7 @@ export function StaffManagement() {
   const handleCopyCredentials = async () => {
     if (!assignedCreds) return;
     const text = [
-      `MediCore Hospital CRM Login Details`,
+      `Dr. Babu's Chest & Skin Clinic — Staff Login Details`,
       `Name: ${assignedCreds.name}`,
       `Role: ${ROLE_META[assignedCreds.role]?.label || assignedCreds.role}`,
       `Employee ID: ${assignedCreds.employeeId}`,
@@ -1080,7 +1080,7 @@ export function StaffManagement() {
                   }
                   placeholder={
                     formState.role === 'doctor'
-                      ? 'e.g. General & Cardiology'
+                      ? 'e.g. Chest, Skin & Allergy'
                       : 'Hospital Administration'
                   }
                   className="w-full px-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
@@ -1380,7 +1380,7 @@ export function StaffManagement() {
         {deleteTarget && (
           <div className="space-y-4">
             <p className="text-xs text-[#62777D] leading-relaxed">
-              This will permanently remove <strong>{deleteTarget.name}</strong>&apos;s login credentials so they can no longer access MediCore Hospital CRM.
+              This will permanently remove <strong>{deleteTarget.name}</strong>&apos;s login credentials so they can no longer access Dr. Babu&apos;s Chest &amp; Skin Clinic CRM.
             </p>
             {deleteError && (
               <p className="text-xs text-[#A83838] bg-[#FDECEC] border border-[#F6C8C8] px-3 py-2 rounded-xl font-medium">

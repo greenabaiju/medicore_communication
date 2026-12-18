@@ -61,7 +61,7 @@ export const DEMO_ACCOUNTS = [
   {
     id: 'adm-001',
     employeeId: 'ADM001',
-    name: 'Dr. Kavitha Suresh',
+    name: 'Dr. Babu',
     email: 'admin@medicore.com',
     password: 'Admin@1234',
     role: 'admin',
@@ -104,12 +104,12 @@ export const DEMO_ACCOUNTS = [
   {
     id: 'doc-001',
     employeeId: 'DOC001',
-    name: 'Dr. Priya Nair',
-    email: 'priya.doc@medicore.com',
+    name: 'Dr. Babu',
+    email: 'babu.doc@medicore.com',
     password: 'Doctor@123',
     role: 'doctor',
     phone: '+91 98470 20301',
-    department: 'General & Cardiology',
+    department: 'Chest, Skin & Allergy',
     specialization: 'Chief Consultant Physician',
   },
 ];
@@ -189,10 +189,10 @@ function createInitialStore() {
     {
       _id: 'doc-001',
       employeeId: 'DOC001',
-      name: 'Dr. Priya Nair',
-      department: 'General & Cardiology',
+      name: 'Dr. Babu',
+      department: 'Chest, Skin & Allergy',
       specialization: 'Chief Consultant Physician',
-      email: 'priya.doc@medicore.com',
+      email: 'babu.doc@medicore.com',
       phone: '+91 98470 20301',
       isActive: true,
     },
@@ -240,7 +240,7 @@ function createInitialStore() {
       bloodGroup: 'O+',
       address: '42 MG Road, Ernakulam, Kochi',
       source: 'Incoming Call',
-      notes: 'Routine cardiology follow-up patient.',
+      notes: 'Routine chest & allergy follow-up patient.',
       createdAt: isoMinutesAgo(4320),
     },
     {
@@ -354,7 +354,7 @@ function createInitialStore() {
       durationSeconds: 145,
       status: 'Attended',
       appointmentGiven: false,
-      notes: 'First-time caller requesting a General Consultation with Dr. Priya Nair.',
+      notes: 'First-time caller requesting a General Consultation with Dr. Babu.',
       assignedTo: { _id: 'rec-001', name: 'Meera Krishnan' },
       source: 'Manual',
     },
@@ -375,7 +375,7 @@ function createInitialStore() {
       status: 'Attended',
       appointmentGiven: true,
       appointmentNumber: `APT-${today.replace(/-/g, '')}-1001`,
-      notes: 'Requested routine cardiology checkup with Dr. Priya Nair. Confirmed morning slot.',
+      notes: 'Requested routine chest & allergy checkup with Dr. Babu. Confirmed morning slot.',
       assignedTo: { _id: 'rec-001', name: 'Meera Krishnan' },
       source: 'Manual',
     },
@@ -416,7 +416,7 @@ function createInitialStore() {
       status: 'Attended',
       appointmentGiven: true,
       appointmentNumber: `APT-${dayAfter.replace(/-/g, '')}-1005`,
-      notes: 'Outgoing follow-up call — confirmed Diagnostic Review slot with Dr. Priya Nair.',
+      notes: 'Outgoing follow-up call — confirmed Diagnostic Review slot with Dr. Babu.',
       assignedTo: { _id: 'rec-002', name: 'Ananya Menon' },
       source: 'Manual',
     },
@@ -470,7 +470,7 @@ function createInitialStore() {
       doctorId: doctors[0],
       appointmentDate: today,
       timeSlot: '10:30',
-      appointmentType: 'Cardiology Checkup',
+      appointmentType: 'Chest & Allergy Checkup',
       status: 'Confirmed',
       paymentStatus: 'Paid',
       paymentMethod: 'UPI',
@@ -584,7 +584,7 @@ function createInitialStore() {
       _id: 'notif-001',
       type: 'APPOINTMENT_CONFIRMED',
       title: 'Appointment Confirmed',
-      message: 'Lakshmi Narayanan with Dr. Priya Nair — Cardiology Checkup at 10:30 AM.',
+      message: 'Lakshmi Narayanan with Dr. Babu — Chest & Allergy Checkup at 10:30 AM.',
       isRead: false,
       createdAt: isoMinutesAgo(12),
     },
@@ -592,7 +592,7 @@ function createInitialStore() {
       _id: 'notif-002',
       type: 'NEW_WHATSAPP_ENQUIRY',
       title: 'New WhatsApp Enquiry',
-      message: 'Aisha Patel asked about tomorrow morning availability with Dr. Priya Nair.',
+      message: 'Aisha Patel asked about tomorrow morning availability with Dr. Babu.',
       isRead: false,
       createdAt: isoMinutesAgo(24),
     },
@@ -616,7 +616,7 @@ function createInitialStore() {
       _id: 'notif-005',
       type: 'APPOINTMENT_RESCHEDULED',
       title: 'Consultation Completed',
-      message: 'Neha Verma completed General Consultation with Dr. Priya Nair.',
+      message: 'Neha Verma completed General Consultation with Dr. Babu.',
       isRead: true,
       createdAt: isoMinutesAgo(210),
     },
@@ -630,7 +630,7 @@ function createInitialStore() {
       patientName: 'Aisha Patel',
       patientCode: 'PT-10423',
       message:
-        'Hi, is Dr. Priya Nair available tomorrow morning for a general consultation?',
+        'Hi, is Dr. Babu available tomorrow morning for a general consultation?',
       type: 'Incoming',
       date: today,
       time: '09:42 AM',
@@ -645,7 +645,7 @@ function createInitialStore() {
       patientName: 'Arjun Deshmukh',
       patientCode: 'PT-10422',
       message:
-        'Hello, I would like to schedule a Follow-up Consultation with Dr. Priya Nair at 02:00 PM tomorrow.',
+        'Hello, I would like to schedule a Follow-up Consultation with Dr. Babu at 02:00 PM tomorrow.',
       type: 'Incoming',
       date: today,
       time: '10:05 AM',
@@ -660,7 +660,7 @@ function createInitialStore() {
       patientName: 'Neha Verma',
       patientCode: 'PT-10425',
       message:
-        'Could you book a General Consultation with Dr. Priya Nair for my routine checkup?',
+        'Could you book a General Consultation with Dr. Babu for my routine checkup?',
       type: 'Incoming',
       date: yesterday,
       time: '09:20 AM',
@@ -705,7 +705,7 @@ function createInitialStore() {
       patientName: 'Divya Menon',
       patientCode: 'PT-10428',
       message:
-        'Hello MediCore desk, are evening OPD slots available with Dr. Priya Nair this week?',
+        "Hello clinic desk, are evening OPD slots available with Dr. Babu this week?",
       type: 'Incoming',
       date: twoDaysAgo,
       time: '11:35 AM',
@@ -723,6 +723,7 @@ function createInitialStore() {
     staffAccounts,
     rec003Seeded: true,
     recPasswordsUnique: true,
+    doctorRenamedToBabu: true,
     patients,
     calls,
     whatsappMessages,
@@ -1128,13 +1129,125 @@ export function loadStore() {
           recPasswordsUnique = true;
           staffCleaned = true;
         }
+        let doctors = Array.isArray(parsed.doctors) ? parsed.doctors : [];
+        let calls = Array.isArray(parsed.calls) ? parsed.calls : [];
+        let whatsappMessages = Array.isArray(parsed.whatsappMessages)
+          ? parsed.whatsappMessages
+          : [];
+        let notifications = Array.isArray(parsed.notifications)
+          ? parsed.notifications
+          : [];
+        let normalizedAppointments = appointments;
+        let doctorRenamedToBabu = Boolean(parsed.doctorRenamedToBabu);
+        const stillHasPriya =
+          doctors.some(
+            (d) =>
+              /priya\s*nair/i.test(d.name || '') ||
+              String(d.email || '').toLowerCase() === 'priya.doc@medicore.com' ||
+              d.department === 'General & Cardiology'
+          ) ||
+          staffAccounts.some(
+            (a) =>
+              /priya\s*nair/i.test(a.name || '') ||
+              String(a.email || '').toLowerCase() === 'priya.doc@medicore.com' ||
+              a.department === 'General & Cardiology'
+          ) ||
+          normalizedAppointments.some(
+            (a) =>
+              /priya\s*nair/i.test(a.doctorId?.name || '') ||
+              String(a.doctorId?.email || '').toLowerCase() === 'priya.doc@medicore.com' ||
+              a.doctorId?.department === 'General & Cardiology'
+          );
+        if (!doctorRenamedToBabu || stillHasPriya) {
+          const replaceDoctorName = (val) =>
+            typeof val === 'string'
+              ? val
+                  .replace(/Dr\.?\s*Priya\s*Nair/gi, 'Dr. Babu')
+                  .replace(/Hello MediCore desk/gi, 'Hello clinic desk')
+              : val;
+          const replaceDoctorEmail = (val) =>
+            String(val || '').toLowerCase() === 'priya.doc@medicore.com'
+              ? 'babu.doc@medicore.com'
+              : val;
+          const replaceDept = (val) =>
+            val === 'General & Cardiology' ? 'Chest, Skin & Allergy' : val;
+          doctors = doctors.map((d) =>
+            d._id === 'doc-001' ||
+            String(d.employeeId || '').toUpperCase() === 'DOC001' ||
+            /priya\s*nair/i.test(d.name || '') ||
+            String(d.email || '').toLowerCase() === 'priya.doc@medicore.com' ||
+            d.department === 'General & Cardiology'
+              ? {
+                  ...d,
+                  name: 'Dr. Babu',
+                  email: replaceDoctorEmail(d.email),
+                  department: replaceDept(d.department),
+                }
+              : d
+          );
+          staffAccounts = staffAccounts.map((acc) =>
+            acc.id === 'doc-001' ||
+            String(acc.employeeId || '').toUpperCase() === 'DOC001' ||
+            /priya\s*nair/i.test(acc.name || '') ||
+            String(acc.email || '').toLowerCase() === 'priya.doc@medicore.com' ||
+            acc.department === 'General & Cardiology'
+              ? {
+                  ...acc,
+                  name: 'Dr. Babu',
+                  email: replaceDoctorEmail(acc.email),
+                  department: replaceDept(acc.department),
+                }
+              : acc
+          );
+          normalizedAppointments = normalizedAppointments.map((a) => ({
+            ...a,
+            bookedBy: replaceDoctorName(a.bookedBy),
+            appointmentType:
+              a.appointmentType === 'Cardiology Checkup'
+                ? 'Chest & Allergy Checkup'
+                : a.appointmentType,
+            doctorId:
+              a.doctorId && typeof a.doctorId === 'object'
+                ? {
+                    ...a.doctorId,
+                    name:
+                      a.doctorId._id === 'doc-001' ||
+                      /priya\s*nair/i.test(a.doctorId.name || '')
+                        ? 'Dr. Babu'
+                        : a.doctorId.name,
+                    email: replaceDoctorEmail(a.doctorId.email),
+                    department: replaceDept(a.doctorId.department),
+                  }
+                : a.doctorId,
+          }));
+          calls = calls.map((c) => ({
+            ...c,
+            notes: replaceDoctorName(c.notes),
+          }));
+          whatsappMessages = whatsappMessages.map((m) => ({
+            ...m,
+            message: replaceDoctorName(m.message),
+          }));
+          notifications = notifications.map((n) => ({
+            ...n,
+            title: replaceDoctorName(n.title),
+            message: replaceDoctorName(n.message),
+          }));
+          doctorRenamedToBabu = true;
+          staffCleaned = true;
+        }
         const { store: cleanStore, changed: dedupChanged } = deduplicateStoreData({
           ...parsed,
+          doctors,
           receptionists,
           staffAccounts,
+          calls,
+          whatsappMessages,
+          notifications,
           rec003Seeded,
           recPasswordsUnique,
-          appointments,
+          doctorRenamedToBabu,
+          appointments: normalizedAppointments,
         });
         if (normChanged || dedupChanged || needsStaffSeed || staffCleaned) {
           try {
@@ -1550,7 +1663,7 @@ export function updatePatientAcrossStore(patientId, formFields = {}) {
 }
 
 const OWNER_ALIAS_IDS = new Set(['ADM001', 'DOC001']);
-const OWNER_ALIAS_EMAILS = new Set(['admin@medicore.com', 'priya.doc@medicore.com']);
+const OWNER_ALIAS_EMAILS = new Set(['admin@medicore.com', 'babu.doc@medicore.com']);
 
 function isPrimaryOwnerAlias(identifier = '') {
   const trimmed = String(identifier || '').trim();
@@ -1651,7 +1764,7 @@ export function authenticateDummyUser(identifier, password) {
   );
 
   // Admin and Doctor are the same clinic-owner role:
-  // allow ADM001 / admin@medicore.com / DOC001 / priya.doc@medicore.com interchangeably
+  // allow ADM001 / admin@medicore.com / DOC001 / babu.doc@medicore.com interchangeably
   if (!match && isPrimaryOwnerAlias(trimmed)) {
     const ownerAccounts = accounts.filter(
       (acc) => acc.role === 'doctor' || acc.role === 'admin'

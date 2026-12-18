@@ -68,25 +68,30 @@ function ForgotPasswordPage() {
 
       <div className="relative z-10 w-full max-w-5xl mx-auto">
         <div className="text-center mb-5 sm:mb-6">
-          <div className="inline-flex items-center justify-center gap-3.5 sm:gap-5 text-left">
-            <img
-              src="/logo.png?v=2"
-              alt="Dr. Babu's Chest & Skin logo"
-              className="h-14 sm:h-20 w-auto object-contain drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)] shrink-0"
-            />
-            <div className="leading-none">
-              <p className="text-lg sm:text-2xl font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight">
+          <div className="inline-flex items-center justify-center gap-4 sm:gap-5 px-2">
+            <div className="h-16 w-20 sm:h-20 sm:w-24 rounded-2xl bg-white/[0.09] border border-white/20 backdrop-blur-md p-2 flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.22)] shrink-0">
+              <img
+                src="/logo.png?v=2"
+                alt="Dr. Babu's Chest & Skin logo"
+                className="h-full w-full object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.3)]"
+              />
+            </div>
+
+            <div className="hidden sm:block h-16 w-px bg-gradient-to-b from-transparent via-[#00F5D4]/60 to-transparent shrink-0" />
+
+            <div className="text-left leading-none">
+              <p className="text-lg sm:text-[24px] font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight drop-shadow-[0_1px_10px_rgba(0,245,212,0.22)]">
                 Dr. Babu&apos;s
               </p>
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-[-0.03em] text-white leading-[1.02]">
+              <h1 className="text-3xl sm:text-[50px] font-extrabold tracking-[-0.03em] text-white leading-[1.03] drop-shadow-[0_2px_14px_rgba(0,0,0,0.25)]">
                 Chest &amp; Skin
               </h1>
-              <p className="text-sm sm:text-lg font-medium tracking-[0.01em] text-[#BCE3E1] mt-1">
+              <p className="text-[13px] sm:text-[19px] font-medium tracking-[0.045em] text-[#D4F5F2] mt-1">
                 Allergy Specialty Clinic
               </p>
             </div>
           </div>
-          <div className="w-14 h-[2px] bg-[#00F5D4] mx-auto mt-3.5" />
+          <div className="w-28 h-[2px] bg-gradient-to-r from-transparent via-[#00F5D4] to-transparent mx-auto mt-3.5" />
         </div>
 
         <div className="w-full max-w-[390px] mx-auto">
@@ -122,7 +127,7 @@ function ForgotPasswordPage() {
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     required
-                    placeholder="priya.doc@medicore.com or DOC001"
+                    placeholder="babu.doc@medicore.com or DOC001"
                     className="w-full h-11 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
                 </div>
@@ -216,8 +221,8 @@ function ForgotPasswordPage() {
           </div>
         </div>
 
-        <p className="text-center text-[11px] text-white/55 mt-8">
-          © 2026 MediCore Hospital. All rights reserved.
+        <p className="text-center text-[11px] text-white/55 mt-4">
+          © 2026 InspireZest Technologies Pvt Ltd. All rights reserved.
         </p>
       </div>
     </div>

@@ -50,11 +50,11 @@ import {
 const APPOINTMENT_TYPES = [
   'General Consultation',
   'Follow-up Visit',
-  'Cardiology Checkup',
+  'Chest & Allergy Checkup',
+  'Skin Consultation',
+  'Allergy Testing',
   'Annual Health Screening',
   'Diagnostic Review',
-  'Pediatric Checkup',
-  'Orthopedic Evaluation',
 ];
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];

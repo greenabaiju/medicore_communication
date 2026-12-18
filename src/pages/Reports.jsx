@@ -46,12 +46,14 @@ function getHospitalName() {
     const raw = localStorage.getItem('medicore_hospital_prefs_v2');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed?.hospitalName) return parsed.hospitalName;
+      if (parsed?.hospitalName && parsed.hospitalName !== 'MediCore General Hospital') {
+        return parsed.hospitalName;
+      }
     }
   } catch {
     // Fallback to default
   }
-  return 'MediCore General Hospital';
+  return "Dr. Babu's Chest & Skin — Allergy Specialty Clinic";
 }
 
 const REPORT_TABS = [
@@ -247,7 +249,7 @@ export function Reports() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
 
-    const fileName = `medicore-${reportTab}-report-${todayYmd}.xlsx`;
+    const fileName = `dr-babu-clinic-${reportTab}-report-${todayYmd}.xlsx`;
     XLSX.writeFile(wb, fileName);
     setExportMessage({
       tone: 'success',
@@ -328,13 +330,13 @@ export function Reports() {
       doc.setPage(i);
       doc.setFontSize(8);
       doc.setTextColor(98, 119, 125);
-      doc.text(`${hospitalName} • MediCore Hospital CRM`, 32, pageHeight - 14);
+      doc.text(`${hospitalName} • Clinic CRM`, 32, pageHeight - 14);
       doc.text(`Page ${i} of ${totalPages}`, pageWidth - 32, pageHeight - 14, {
         align: 'right',
       });
     }
 
-    const fileName = `medicore-${reportTab}-report-${todayYmd}.pdf`;
+    const fileName = `dr-babu-clinic-${reportTab}-report-${todayYmd}.pdf`;
     doc.save(fileName);
     setExportMessage({
       tone: 'success',

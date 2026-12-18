@@ -4,8 +4,15 @@ export const USER_UPDATE_EVENT = 'medicore-user-updated';
 
 const LEGACY_DEMO_USER_MAP = {
   'Dr. Elena Carter': {
-    name: 'Dr. Kavitha Suresh',
-    phone: '+91 98470 10100',
+    name: 'Dr. Babu',
+    phone: '+91 98470 20301',
+  },
+  'Dr. Kavitha Suresh': {
+    name: 'Dr. Babu',
+    phone: '+91 98470 20301',
+  },
+  'Dr. Priya Nair': {
+    name: 'Dr. Babu',
   },
   'Sarah Jenkins': {
     name: 'Meera Krishnan',
@@ -38,7 +45,10 @@ export function getStoredUser() {
         typeof parsed._id === 'string' ||
         typeof parsed.employeeId === 'string')
     ) {
-      const legacyFix = LEGACY_DEMO_USER_MAP[parsed.name];
+      const trimmedName = String(parsed.name || '').trim();
+      const legacyFix =
+        LEGACY_DEMO_USER_MAP[trimmedName] ||
+        (/priya\s*nair/i.test(trimmedName) ? { name: 'Dr. Babu' } : null);
       const phoneFix =
         parsed.phone === '+1 (555) 200-3101'
           ? '+91 98470 20301'
@@ -47,13 +57,18 @@ export function getStoredUser() {
             : parsed.phone === '+1 (555) 100-4210'
               ? '+91 98470 10210'
               : parsed.phone;
+      const emailFix =
+        String(parsed.email || '').toLowerCase() === 'priya.doc@medicore.com'
+          ? 'babu.doc@medicore.com'
+          : parsed.email;
       const normalized = {
         ...parsed,
         ...(legacyFix || {}),
-        phone: legacyFix ? legacyFix.phone : phoneFix,
+        email: legacyFix?.email ? legacyFix.email : emailFix,
+        phone: legacyFix?.phone ? legacyFix.phone : phoneFix,
         id: parsed.id || parsed._id || parsed.employeeId,
       };
-      if (legacyFix || phoneFix !== parsed.phone) {
+      if (legacyFix || phoneFix !== parsed.phone || emailFix !== parsed.email) {
         try {
           sessionStorage.setItem(USER_STORAGE_KEY, JSON.stringify(normalized));
         } catch {

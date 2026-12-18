@@ -29,17 +29,27 @@ import { Modal } from '../components/ui/Modal';
 
 const PREFS_KEY = HOSPITAL_PREFS_KEY;
 
+const DEFAULT_CLINIC_NAME = "Dr. Babu's Chest & Skin — Allergy Specialty Clinic";
+
 function loadHospitalPrefs() {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.hospitalName === 'MediCore General Hospital') {
+        const migrated = { ...parsed, hospitalName: DEFAULT_CLINIC_NAME };
+        localStorage.setItem(PREFS_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+      return parsed;
+    }
   } catch {
     // Fallback to defaults
   }
   return {
-    hospitalName: 'MediCore General Hospital',
+    hospitalName: DEFAULT_CLINIC_NAME,
     receptionNumber: '+91 98470 10100',
-    frontDeskEmail: 'frontdesk@medicore-hospital.in',
+    frontDeskEmail: 'frontdesk@drbabuclinic.in',
     outpatientHours: '08:30 AM – 06:30 PM (Mon – Sat)',
   };
 }
@@ -590,7 +600,7 @@ export function SettingsPage() {
               required
               value={forgotIdentifier}
               onChange={(e) => setForgotIdentifier(e.target.value)}
-              placeholder="priya.doc@medicore.com or DOC001"
+              placeholder="babu.doc@medicore.com or DOC001"
               className="w-full px-3.5 py-2.5 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
             />
           </div>

@@ -16,7 +16,7 @@ import {
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
-import { getStoredUser } from '../utils/auth';
+import { getStoredUser, USER_UPDATE_EVENT } from '../utils/auth';
 import {
   getGreeting,
   getTodayYmd,
@@ -28,7 +28,7 @@ import { loadStore, STORE_UPDATE_EVENT } from '../data/dummyStore';
 const CHART_COLORS = ['#075B5B', '#159A9A', '#4BB5B4', '#8CD3D2', '#C9E9E8'];
 
 export function Dashboard() {
-  const user = getStoredUser();
+  const [user, setUser] = useState(getStoredUser);
 
   const [now, setNow] = useState(() => new Date());
   const [store, setStore] = useState(loadStore);
@@ -39,10 +39,29 @@ export function Dashboard() {
   }, []);
 
   useEffect(() => {
-    const handleSync = () => setStore(loadStore());
+    const handleSync = () => {
+      setStore(loadStore());
+      setUser(getStoredUser());
+    };
+    const handleUserSync = () => setUser(getStoredUser());
     window.addEventListener(STORE_UPDATE_EVENT, handleSync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, handleSync);
+    window.addEventListener(USER_UPDATE_EVENT, handleUserSync);
+    return () => {
+      window.removeEventListener(STORE_UPDATE_EVENT, handleSync);
+      window.removeEventListener(USER_UPDATE_EVENT, handleUserSync);
+    };
   }, []);
+
+  const displayName = useMemo(() => {
+    const liveAccount = (store.staffAccounts || []).find(
+      (acc) =>
+        (user?.id && acc.id === user.id) ||
+        (user?.employeeId &&
+          String(acc.employeeId || '').toUpperCase() ===
+            String(user.employeeId).toUpperCase())
+    );
+    return liveAccount?.name || user?.name || 'Clinic Staff';
+  }, [store.staffAccounts, user]);
 
   const todayYmd = getTodayYmd();
 
@@ -226,7 +245,7 @@ export function Dashboard() {
             </span>
 
             <h1 className="text-[22px] sm:text-2xl font-bold tracking-[-0.02em] text-[#17343D] pt-1">
-              Welcome Back, {user?.name || 'MediCore Staff'}
+              Welcome Back, {displayName}
             </h1>
 
             <p className="text-sm text-[#62777D]">
