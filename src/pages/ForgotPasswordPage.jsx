@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Mail,
@@ -20,6 +20,39 @@ function ForgotPasswordPage() {
   const [successMessage, setSuccessMessage] = useState("");
 
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPosition = body.style.position;
+    const prevBodyInset = body.style.inset;
+    const prevBodyWidth = body.style.width;
+    const prevBodyHeight = body.style.height;
+
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overscrollBehavior = "none";
+    body.style.position = "fixed";
+    body.style.inset = "0";
+    body.style.width = "100%";
+    body.style.height = "100%";
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      body.style.position = prevBodyPosition;
+      body.style.inset = prevBodyInset;
+      body.style.width = prevBodyWidth;
+      body.style.height = prevBodyHeight;
+    };
+  }, []);
 
   const handleResetPassword = (e) => {
     e.preventDefault();
@@ -51,22 +84,22 @@ function ForgotPasswordPage() {
   };
 
   return (
-    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-2 sm:py-4">
+    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden overscroll-none touch-none bg-[#0A3940] px-4 py-2 sm:py-4">
       <video
         autoPlay
         muted
         loop
         playsInline
         preload="metadata"
-        className="absolute inset-0 w-full h-full object-cover"
+        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
       >
         <source src="/videos/bg.mp4" type="video/mp4" />
       </video>
 
-      <div className="absolute inset-0 bg-[#07313A]/60" />
-      <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70" />
+      <div className="absolute inset-0 bg-[#07313A]/60 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70 pointer-events-none" />
 
-      <div className="relative z-10 w-full max-w-5xl mx-auto">
+      <div className="relative z-10 w-full max-w-5xl mx-auto touch-auto">
         <div className="text-center mb-3 sm:mb-6">
           <div className="inline-flex items-center justify-center gap-3 sm:gap-5 px-2">
             <div className="h-12 w-14 sm:h-20 sm:w-24 rounded-xl sm:rounded-2xl bg-white/[0.09] border border-white/20 backdrop-blur-md p-1.5 sm:p-2 flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.22)] shrink-0">

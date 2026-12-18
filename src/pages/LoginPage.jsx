@@ -44,6 +44,40 @@ function LoginPage() {
     }
   }, [navigate]);
 
+  // Lock document scroll while on the login screen (prevents mobile rubber-band & address-bar scroll)
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPosition = body.style.position;
+    const prevBodyInset = body.style.inset;
+    const prevBodyWidth = body.style.width;
+    const prevBodyHeight = body.style.height;
+
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overscrollBehavior = "none";
+    body.style.position = "fixed";
+    body.style.inset = "0";
+    body.style.width = "100%";
+    body.style.height = "100%";
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      body.style.position = prevBodyPosition;
+      body.style.inset = prevBodyInset;
+      body.style.width = prevBodyWidth;
+      body.style.height = prevBodyHeight;
+    };
+  }, []);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     setError("");
@@ -78,7 +112,7 @@ function LoginPage() {
   };
 
   return (
-    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden bg-[#0A3940] px-4 py-2 sm:py-4">
+    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden overscroll-none touch-none bg-[#0A3940] px-4 py-2 sm:py-4">
 
       {/* Background Video */}
       <video
@@ -87,22 +121,22 @@ function LoginPage() {
         loop
         playsInline
         preload="metadata"
-        className="absolute inset-0 w-full h-full object-cover"
+        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
       >
         <source src="/videos/bg.mp4" type="video/mp4" />
       </video>
 
       {/* Dark Teal Overlay */}
-      <div className="absolute inset-0 bg-[#07313A]/60" />
-      <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70" />
+      <div className="absolute inset-0 bg-[#07313A]/60 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70 pointer-events-none" />
 
       {/* Main Content */}
-      <div className="relative z-10 w-full max-w-5xl mx-auto">
+      <div className="relative z-10 w-full max-w-5xl mx-auto touch-auto">
 
         {/* Brand */}
         <div className="text-center mb-3.5 sm:mb-6">
 
-          <div className="inline-flex items-center justify-center gap-3 sm:gap-5 px-2">
+          <div className="flex items-center justify-center gap-2.5 sm:gap-5 px-1 sm:px-2 max-w-full">
 
             <div className="h-12 w-14 sm:h-20 sm:w-24 rounded-xl sm:rounded-2xl bg-white/[0.09] border border-white/20 backdrop-blur-md p-1.5 sm:p-2 flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.22)] shrink-0">
               <img
@@ -114,14 +148,14 @@ function LoginPage() {
 
             <div className="hidden sm:block h-16 w-px bg-gradient-to-b from-transparent via-[#00F5D4]/60 to-transparent shrink-0" />
 
-            <div className="text-left leading-none">
+            <div className="text-left leading-none min-w-0">
               <p className="text-base sm:text-[24px] font-bold italic tracking-[-0.01em] text-[#00F5D4] leading-tight drop-shadow-[0_1px_10px_rgba(0,245,212,0.22)]">
                 Dr. Babu&apos;s
               </p>
-              <h1 className="text-[26px] sm:text-[50px] font-extrabold tracking-[-0.03em] text-white leading-[1.03] drop-shadow-[0_2px_14px_rgba(0,0,0,0.25)]">
+              <h1 className="text-2xl sm:text-[50px] font-extrabold tracking-[-0.03em] text-white leading-[1.03] drop-shadow-[0_2px_14px_rgba(0,0,0,0.25)]">
                 Chest &amp; Skin
               </h1>
-              <p className="text-[11.5px] sm:text-[19px] font-medium tracking-[0.045em] text-[#D4F5F2] mt-0.5 sm:mt-1">
+              <p className="text-[11px] sm:text-[19px] font-medium tracking-[0.04em] sm:tracking-[0.045em] text-[#D4F5F2] mt-0.5 sm:mt-1">
                 Allergy Specialty Clinic
               </p>
             </div>
@@ -184,7 +218,7 @@ function LoginPage() {
                     required
                     placeholder="REC001, DOC001, or Admin email"
                     autoComplete="username"
-                    className="w-full h-10 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
+                    className="w-full h-10 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-base sm:text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
 
                 </div>
@@ -216,7 +250,7 @@ function LoginPage() {
                     required
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full h-10 pl-10 pr-11 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
+                    className="w-full h-10 pl-10 pr-11 rounded-lg bg-white/[0.10] border border-white/25 text-white text-base sm:text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
 
                   <button
