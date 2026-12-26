@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   PhoneCall,
@@ -24,43 +24,32 @@ import {
   getInitials,
 } from '../utils/formatters';
 import {
-  loadStore,
-  mutateStore,
   isValidPhone,
   namesMatch,
   phonesMatch,
-  STORE_UPDATE_EVENT,
 } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
+import { deleteCallFs, updateCallFs } from '../firebase/crmActions';
 
 export function CallManagement() {
   const navigate = useNavigate();
-  const [allCalls, setAllCalls] = useState(() => loadStore().calls || []);
+  const { calls: allCalls, patients: allPatients, appointments: allAppointments } =
+    useCrm();
   const [callTypeTab, setCallTypeTab] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [appointmentFilter, setAppointmentFilter] = useState('All');
-  const [selectedCallId, setSelectedCallId] = useState(
-    () => (loadStore().calls || [])[0]?._id || null
-  );
+  const [selectedCallId, setSelectedCallId] = useState(null);
 
-  const [syncedSnapshot, setSyncedSnapshot] = useState(() => {
-    const first = (loadStore().calls || [])[0];
-    return {
-      id: first?._id || null,
-      callType: first?.callType || 'Incoming',
-      appointmentGiven: Boolean(first?.appointmentGiven),
-      notes: first?.notes || '',
-    };
+  const [syncedSnapshot, setSyncedSnapshot] = useState({
+    id: null,
+    callType: 'Incoming',
+    appointmentGiven: false,
+    notes: '',
   });
-  const [editCallType, setEditCallType] = useState(
-    () => (loadStore().calls || [])[0]?.callType || 'Incoming'
-  );
-  const [editAppointmentGiven, setEditAppointmentGiven] = useState(
-    () => Boolean((loadStore().calls || [])[0]?.appointmentGiven)
-  );
-  const [editNotes, setEditNotes] = useState(
-    () => (loadStore().calls || [])[0]?.notes || ''
-  );
+  const [editCallType, setEditCallType] = useState('Incoming');
+  const [editAppointmentGiven, setEditAppointmentGiven] = useState(false);
+  const [editNotes, setEditNotes] = useState('');
   const [feedback, setFeedback] = useState('');
   const [toggleBookingTarget, setToggleBookingTarget] = useState(null);
 
@@ -74,15 +63,6 @@ export function CallManagement() {
   const [editModalError, setEditModalError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState('');
-
-  useEffect(() => {
-    const sync = () => {
-      const nextStore = loadStore();
-      setAllCalls(nextStore.calls || []);
-    };
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
 
   const calls = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -183,9 +163,8 @@ export function CallManagement() {
         editNotes.trim() !== String(selectedCall.notes || '').trim())
   );
 
-  const handleBookFromCall = (call) => {
-    const store = loadStore();
-    const existingPatient = (store.patients || []).find(
+  const handleBookFromCall = async (call) => {
+    const existingPatient = (allPatients || []).find(
       (p) =>
         (call.patientId?._id && p._id === call.patientId._id) ||
         phonesMatch(p.phone, call.callerPhone) ||
@@ -194,23 +173,16 @@ export function CallManagement() {
 
     if (existingPatient) {
       if (call.patientId?._id !== existingPatient._id) {
-        mutateStore((current) => ({
-          ...current,
-          calls: (current.calls || []).map((c) =>
-            c._id === call._id
-              ? {
-                  ...c,
-                  patientId: {
-                    _id: existingPatient._id,
-                    patientCode: existingPatient.patientCode,
-                    name: existingPatient.name,
-                    phone: existingPatient.phone,
-                    email: existingPatient.email || '',
-                  },
-                }
-              : c
-          ),
-        }));
+        await updateCallFs(call._id, {
+          patientUid: existingPatient._id,
+          patientId: {
+            _id: existingPatient._id,
+            patientCode: existingPatient.patientCode,
+            name: existingPatient.name,
+            phone: existingPatient.phone,
+            email: existingPatient.email || '',
+          },
+        });
       }
       navigate(
         `/appointments?patientId=${encodeURIComponent(existingPatient._id)}&source=Call&refId=${encodeURIComponent(call._id)}`
@@ -230,43 +202,27 @@ export function CallManagement() {
     setToggleBookingTarget(call);
   };
 
-  const handleConfirmToggleAppointmentBooked = () => {
+  const handleConfirmToggleAppointmentBooked = async () => {
     if (!toggleBookingTarget) return;
     const call = toggleBookingTarget;
     const nextValue = !call.appointmentGiven;
-    mutateStore((store) => ({
-      ...store,
-      calls: (store.calls || []).map((c) =>
-        c._id === call._id
-          ? {
-              ...c,
-              appointmentGiven: nextValue,
-              appointmentNumber: nextValue ? c.appointmentNumber || null : null,
-            }
-          : c
-      ),
-    }));
+    await updateCallFs(call._id, {
+      appointmentGiven: nextValue,
+      appointmentNumber: nextValue ? call.appointmentNumber || null : null,
+    });
     if (selectedCall?._id === call._id) {
       setEditAppointmentGiven(nextValue);
     }
     setToggleBookingTarget(null);
   };
 
-  const handleSaveCallDetails = () => {
+  const handleSaveCallDetails = async () => {
     if (!selectedCall) return;
-    mutateStore((store) => ({
-      ...store,
-      calls: (store.calls || []).map((c) =>
-        c._id === selectedCall._id
-          ? {
-              ...c,
-              callType: editCallType,
-              appointmentGiven: editAppointmentGiven,
-              notes: editNotes.trim(),
-            }
-          : c
-      ),
-    }));
+    await updateCallFs(selectedCall._id, {
+      callType: editCallType,
+      appointmentGiven: editAppointmentGiven,
+      notes: editNotes.trim(),
+    });
     setFeedback('Call details updated successfully.');
   };
 
@@ -281,7 +237,7 @@ export function CallManagement() {
     setEditModalOpen(true);
   };
 
-  const handleUpdateCallInfo = (e) => {
+  const handleUpdateCallInfo = async (e) => {
     e.preventDefault();
     if (!selectedCall) return;
     setEditModalError('');
@@ -294,29 +250,20 @@ export function CallManagement() {
       return;
     }
 
-    mutateStore((store) => ({
-      ...store,
-      calls: (store.calls || []).map((c) =>
-        c._id === selectedCall._id
-          ? {
-              ...c,
-              callerName: editCallForm.callerName.trim(),
-              callerPhone: editCallForm.callerPhone.trim(),
-              callType: editCallForm.callType,
-            }
-          : c
-      ),
-    }));
+    await updateCallFs(selectedCall._id, {
+      callerName: editCallForm.callerName.trim(),
+      callerPhone: editCallForm.callerPhone.trim(),
+      callType: editCallForm.callType,
+    });
     setEditCallType(editCallForm.callType);
     setEditModalOpen(false);
     setFeedback('Call information updated.');
   };
 
-  const handleConfirmDeleteCall = () => {
+  const handleConfirmDeleteCall = async () => {
     if (!deleteTarget) return;
-    const store = loadStore();
     if (deleteTarget.appointmentNumber) {
-      const linkedApt = (store.appointments || []).find(
+      const linkedApt = (allAppointments || []).find(
         (a) =>
           a.appointmentNumber === deleteTarget.appointmentNumber &&
           (a.status === 'Pending' || a.status === 'Confirmed')
@@ -330,10 +277,7 @@ export function CallManagement() {
     }
 
     const removedId = deleteTarget._id;
-    mutateStore((current) => ({
-      ...current,
-      calls: (current.calls || []).filter((c) => c._id !== removedId),
-    }));
+    await deleteCallFs(removedId);
     setDeleteTarget(null);
     setDeleteError('');
     if (selectedCallId === removedId) {

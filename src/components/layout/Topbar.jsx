@@ -1,37 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Menu } from 'lucide-react';
-import {
-  getStoredUser,
-  getUserInitials,
-  formatRoleLabel,
-  syncSessionWithStaffAccounts,
-  USER_UPDATE_EVENT,
-} from '../../utils/auth';
-import { loadStore, STORE_UPDATE_EVENT } from '../../data/dummyStore';
+import { getUserInitials, formatRoleLabel } from '../../utils/auth';
+import { useCrm } from '../../firebase/useCrm';
 
 export function Topbar() {
   const navigate = useNavigate();
-  const [user, setUser] = useState(getStoredUser);
+  const { user } = useCrm();
   const [searchQuery, setSearchQuery] = useState('');
-
-  useEffect(() => {
-    const syncUser = () => setUser(getStoredUser());
-    const syncFromStore = () => {
-      const result = syncSessionWithStaffAccounts(loadStore().staffAccounts || []);
-      if (result.status === 'revoked') {
-        navigate('/', { replace: true });
-      } else {
-        setUser(getStoredUser());
-      }
-    };
-    window.addEventListener(USER_UPDATE_EVENT, syncUser);
-    window.addEventListener(STORE_UPDATE_EVENT, syncFromStore);
-    return () => {
-      window.removeEventListener(USER_UPDATE_EVENT, syncUser);
-      window.removeEventListener(STORE_UPDATE_EVENT, syncFromStore);
-    };
-  }, [navigate]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -39,7 +15,7 @@ export function Topbar() {
     navigate(q ? `/patients?search=${encodeURIComponent(q)}` : '/patients');
   };
 
-  const displayName = user?.name || user?.employeeId || 'MediCore User';
+  const displayName = user?.name || user?.employeeId || 'Clinic Staff';
   const displayRole = formatRoleLabel(user?.role);
   const initials = getUserInitials(displayName);
 

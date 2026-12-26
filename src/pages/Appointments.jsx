@@ -23,7 +23,6 @@ import {
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Modal } from '../components/ui/Modal';
-import { getStoredUser } from '../utils/auth';
 import {
   getTodayYmd,
   formatDateYmd,
@@ -32,11 +31,6 @@ import {
   getInitials,
 } from '../utils/formatters';
 import {
-  loadStore,
-  mutateStore,
-  addNotificationToStore,
-  ensurePatientInStore,
-  updatePatientAcrossStore,
   generateNextPatientCode,
   getPatientVisitSummary,
   getAvailableSlotsForDoctorDate,
@@ -44,8 +38,18 @@ import {
   isValidPhone,
   namesMatch,
   phonesMatch,
-  STORE_UPDATE_EVENT,
 } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
+import {
+  bookAppointmentFs,
+  cancelAppointmentFs,
+  rebookAppointmentFs,
+  rescheduleAppointmentFs,
+  restoreAppointmentFs,
+  updateAppointmentPaymentFs,
+  updateAppointmentStatusFs,
+  updatePatientAcrossFirestore,
+} from '../firebase/crmActions';
 
 const APPOINTMENT_TYPES = [
   'General Consultation',
@@ -72,7 +76,24 @@ function isAppointmentOverdue(apt) {
 }
 
 export function Appointments() {
-  const user = getStoredUser();
+  const {
+    user,
+    patients: allPatients,
+    doctors: allDoctors,
+    appointments: allAppointments,
+    calls: allCalls,
+    whatsappMessages: allWhatsappMessages,
+  } = useCrm();
+  const store = useMemo(
+    () => ({
+      patients: allPatients || [],
+      doctors: allDoctors || [],
+      appointments: allAppointments || [],
+      calls: allCalls || [],
+      whatsappMessages: allWhatsappMessages || [],
+    }),
+    [allPatients, allDoctors, allAppointments, allCalls, allWhatsappMessages]
+  );
   const canBook = true;
   const formSectionRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -87,8 +108,6 @@ export function Appointments() {
   const prefillNewCallerPhone = searchParams.get('newCallerPhone') || '';
   const highlightAptId = searchParams.get('highlightAptId') || '';
   const hasPrefillNewCaller = Boolean(prefillNewCallerName || prefillNewCallerPhone);
-
-  const [store, setStore] = useState(loadStore);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -154,7 +173,7 @@ export function Appointments() {
     prefillSource === 'Call' || prefillSource === 'WhatsApp' ? prefillSource : 'Walk-in'
   );
   const [selectedPatientId, setSelectedPatientId] = useState(
-    () => prefillPatientId || (loadStore().patients || [])[0]?._id || ''
+    () => prefillPatientId || ''
   );
   const [prevPrefillPatientId, setPrevPrefillPatientId] = useState(prefillPatientId);
   if (prefillPatientId && prefillPatientId !== prevPrefillPatientId) {
@@ -165,9 +184,7 @@ export function Appointments() {
       setBookingSourceChoice(prefillSource);
     }
   }
-  const [selectedDoctorId, setSelectedDoctorId] = useState(
-    () => (loadStore().doctors || [])[0]?._id || ''
-  );
+  const [selectedDoctorId, setSelectedDoctorId] = useState('');
   const [appointmentType, setAppointmentType] = useState('General Consultation');
   const [bookingDate, setBookingDate] = useState(() =>
     prefillDate && prefillDate >= getTodayYmd() ? prefillDate : getTodayYmd()
@@ -186,27 +203,22 @@ export function Appointments() {
   }
   const [bookingMessage, setBookingMessage] = useState('');
   const [bookingError, setBookingError] = useState('');
-  const [bookingAge, setBookingAge] = useState(() => {
-    const initialStore = loadStore();
-    const initialId = prefillPatientId || (initialStore.patients || [])[0]?._id || '';
-    const pat = (initialStore.patients || []).find((p) => p._id === initialId);
-    return pat?.age !== null && pat?.age !== undefined ? String(pat.age) : '';
-  });
-  const [bookingBloodGroup, setBookingBloodGroup] = useState(() => {
-    const initialStore = loadStore();
-    const initialId = prefillPatientId || (initialStore.patients || [])[0]?._id || '';
-    const pat = (initialStore.patients || []).find((p) => p._id === initialId);
-    return pat?.bloodGroup || '';
-  });
+  const effectiveSelectedPatientId = (store.patients || []).some(
+    (p) => p._id === selectedPatientId
+  )
+    ? selectedPatientId
+    : (store.patients || [])[0]?._id || '';
+  const [bookingAge, setBookingAge] = useState('');
+  const [bookingBloodGroup, setBookingBloodGroup] = useState('');
   const patientVitalsSyncKey =
-    patientMode === 'existing' ? selectedPatientId : '__walkin__';
-  const [prevPatientVitalsSyncKey, setPrevPatientVitalsSyncKey] = useState(
-    patientVitalsSyncKey
-  );
+    patientMode === 'existing' ? effectiveSelectedPatientId : '__walkin__';
+  const [prevPatientVitalsSyncKey, setPrevPatientVitalsSyncKey] = useState('');
   if (patientVitalsSyncKey !== prevPatientVitalsSyncKey) {
     setPrevPatientVitalsSyncKey(patientVitalsSyncKey);
     if (patientMode === 'existing') {
-      const pat = (store.patients || []).find((p) => p._id === selectedPatientId);
+      const pat = (store.patients || []).find(
+        (p) => p._id === effectiveSelectedPatientId
+      );
       setBookingAge(
         pat?.age !== null && pat?.age !== undefined ? String(pat.age) : ''
       );
@@ -266,12 +278,6 @@ export function Appointments() {
     notes: '',
   });
   const [editPatientError, setEditPatientError] = useState('');
-
-  useEffect(() => {
-    const sync = () => setStore(loadStore());
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
 
   const todayYmd = getTodayYmd();
   const patients = useMemo(() => store.patients || [], [store.patients]);
@@ -474,8 +480,8 @@ export function Appointments() {
   }, [patients, patientLookup]);
 
   const selectedPatientRecord = useMemo(
-    () => patients.find((p) => p._id === selectedPatientId) || null,
-    [patients, selectedPatientId]
+    () => patients.find((p) => p._id === effectiveSelectedPatientId) || null,
+    [patients, effectiveSelectedPatientId]
   );
 
   const selectedPatientVisitSummary = useMemo(() => {
@@ -501,7 +507,7 @@ export function Appointments() {
     );
   }, [patientMode, walkinName, walkinPhone, patients]);
 
-  const handleBookAppointment = (e) => {
+  const handleBookAppointment = async (e) => {
     e.preventDefault();
     setBookingError('');
     setBookingMessage('');
@@ -522,7 +528,7 @@ export function Appointments() {
         setBookingError('Please enter a valid mobile number (7–15 digits).');
         return;
       }
-    } else if (!selectedPatientId) {
+    } else if (!effectiveSelectedPatientId) {
       setBookingError('Please select a patient, doctor, date, and available time slot.');
       return;
     }
@@ -558,10 +564,9 @@ export function Appointments() {
       return;
     }
 
-    const latestStore = loadStore();
     let resolvedPatient = null;
     if (isNewWalkin) {
-      const existingPatient = (latestStore.patients || []).find(
+      const existingPatient = (store.patients || []).find(
         (p) =>
           namesMatch(p.name, walkinName.trim()) ||
           phonesMatch(p.phone, walkinPhone.trim())
@@ -572,55 +577,36 @@ export function Appointments() {
         );
         return;
       }
-      const result = ensurePatientInStore(latestStore, {
-        name: walkinName.trim(),
-        phone: walkinPhone.trim(),
-        age: parsedAge,
-        bloodGroup: normalizedBloodGroup,
-        source: 'Walk-in',
-      });
-      resolvedPatient = result.patient;
     } else {
-      resolvedPatient = (latestStore.patients || []).find((p) => p._id === selectedPatientId);
+      resolvedPatient = (store.patients || []).find(
+        (p) => p._id === effectiveSelectedPatientId
+      );
       if (!resolvedPatient) {
         setBookingError('Selected patient was not found.');
         return;
       }
-    }
 
-    const duplicateForPatient = (latestStore.appointments || []).find(
-      (a) =>
-        (a.status === 'Pending' || a.status === 'Confirmed') &&
-        ((a.patientId?._id || a.patientId) === resolvedPatient._id ||
-          namesMatch(a.patientId?.name, resolvedPatient.name) ||
-          phonesMatch(a.patientId?.phone, resolvedPatient.phone)) &&
-        (a.doctorId?._id || a.doctorId) === effectiveDoctorId &&
-        a.appointmentDate === bookingDate
-    );
-    if (duplicateForPatient) {
-      setBookingError(
-        `${resolvedPatient.name} already has an active appointment (${duplicateForPatient.appointmentNumber}) on ${bookingDate} at ${formatTime12h(duplicateForPatient.timeSlot)}. Please reschedule the existing appointment or select another date.`
+      const duplicateForPatient = (store.appointments || []).find(
+        (a) =>
+          (a.status === 'Pending' || a.status === 'Confirmed') &&
+          ((a.patientId?._id || a.patientId) === resolvedPatient._id ||
+            namesMatch(a.patientId?.name, resolvedPatient.name) ||
+            phonesMatch(a.patientId?.phone, resolvedPatient.phone)) &&
+          (a.doctorId?._id || a.doctorId) === effectiveDoctorId &&
+          a.appointmentDate === bookingDate
       );
-      return;
-    }
-
-    const slotConflict = (latestStore.appointments || []).find(
-      (a) =>
-        a.status !== 'Cancelled' &&
-        a.status !== 'No-Show' &&
-        (a.doctorId?._id || a.doctorId) === effectiveDoctorId &&
-        a.appointmentDate === bookingDate &&
-        a.timeSlot === effectiveSelectedSlot
-    );
-    if (slotConflict) {
-      setBookingError(
-        `The ${formatTime12h(effectiveSelectedSlot)} slot is already booked. Please choose another available time slot.`
-      );
-      return;
+      if (duplicateForPatient) {
+        setBookingError(
+          `${resolvedPatient.name} already has an active appointment (${duplicateForPatient.appointmentNumber}) on ${bookingDate} at ${formatTime12h(duplicateForPatient.timeSlot)}. Please reschedule the existing appointment or select another date.`
+        );
+        return;
+      }
     }
 
     const matchesLinkedExisting =
-      !isNewWalkin && Boolean(prefillRefId) && resolvedPatient._id === prefillPatientId;
+      !isNewWalkin &&
+      Boolean(prefillRefId) &&
+      resolvedPatient?._id === prefillPatientId;
     const matchesLinkedNewCaller =
       isNewWalkin &&
       Boolean(prefillRefId) &&
@@ -633,121 +619,55 @@ export function Appointments() {
           ? 'Walk-in'
           : bookingSourceChoice || 'Walk-in';
 
-    const aptNum = `APT-${bookingDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-    let bookedPatient = resolvedPatient;
-
-    mutateStore((current) => {
-      let workingStore = current;
-      if (isNewWalkin) {
-        const ensured = ensurePatientInStore(current, {
-          name: walkinName.trim(),
-          phone: walkinPhone.trim(),
-          age: parsedAge,
-          bloodGroup: normalizedBloodGroup,
-          source:
-            bookingSource === 'Call'
-              ? 'Incoming Call'
-              : bookingSource === 'WhatsApp'
-                ? 'WhatsApp'
-                : 'Walk-in',
-        });
-        workingStore = ensured.store;
-        bookedPatient = ensured.patient;
-      } else {
-        const existingInCurrent =
-          (current.patients || []).find((p) => p._id === resolvedPatient._id) ||
-          resolvedPatient;
-        const ageChanged = (existingInCurrent.age ?? null) !== parsedAge;
-        const bgChanged =
-          (existingInCurrent.bloodGroup || '') !== normalizedBloodGroup;
-        if (ageChanged || bgChanged) {
-          const updatedPatient = {
-            ...existingInCurrent,
-            age: parsedAge,
-            bloodGroup: normalizedBloodGroup,
-          };
-          workingStore = {
-            ...current,
-            patients: (current.patients || []).map((p) =>
-              p._id === updatedPatient._id ? updatedPatient : p
-            ),
-          };
-          bookedPatient = updatedPatient;
-        } else {
-          bookedPatient = existingInCurrent;
+    if (resolvedPatient) {
+      const ageChanged = (resolvedPatient.age ?? null) !== parsedAge;
+      const bgChanged = (resolvedPatient.bloodGroup || '') !== normalizedBloodGroup;
+      if (ageChanged || bgChanged) {
+        const updated = await updatePatientAcrossFirestore(
+          resolvedPatient._id,
+          { age: parsedAge, bloodGroup: normalizedBloodGroup },
+          store.patients || []
+        );
+        if (updated.ok && updated.patient) {
+          resolvedPatient = updated.patient;
         }
       }
+    }
 
-      const newApt = {
-        _id: `apt-${Date.now()}`,
-        appointmentNumber: aptNum,
-        patientId: bookedPatient,
-        doctorId: doctor,
-        appointmentDate: bookingDate,
-        timeSlot: effectiveSelectedSlot,
-        appointmentType,
-        status: 'Confirmed',
-        paymentStatus: bookingPaymentStatus,
-        paymentMethod: bookingPaymentStatus === 'Paid' ? bookingPaymentMethod : '',
-        source: bookingSource,
-        sourceRefId: matchesLinkedPatient ? prefillRefId : null,
-        bookedBy: user?.name || 'Front Desk',
-        createdAt: new Date().toISOString(),
-        notes: matchesLinkedPatient
-          ? `Booked from ${bookingSource} (${prefillRefId})`
-          : bookingSource === 'Walk-in'
-            ? 'Walk-in front desk booking'
-            : '',
-      };
-
-      let updatedCalls = workingStore.calls || [];
-      let updatedWaMessages = workingStore.whatsappMessages || [];
-
-      if (matchesLinkedPatient && bookingSource === 'Call') {
-        updatedCalls = updatedCalls.map((c) =>
-          c._id === prefillRefId
-            ? {
-                ...c,
-                patientId: {
-                  _id: bookedPatient._id,
-                  patientCode: bookedPatient.patientCode,
-                  name: bookedPatient.name,
-                  phone: bookedPatient.phone,
-                  email: bookedPatient.email || '',
-                },
-                status: 'Attended',
-                appointmentGiven: true,
-                appointmentNumber: aptNum,
-              }
-            : c
-        );
-      }
-
-      if (matchesLinkedPatient && bookingSource === 'WhatsApp') {
-        updatedWaMessages = updatedWaMessages.map((m) =>
-          m.id === prefillRefId
-            ? {
-                ...m,
-                patientId: bookedPatient._id,
-                appointmentBooked: true,
-                appointmentNumber: aptNum,
-              }
-            : m
-        );
-      }
-
-      const next = {
-        ...workingStore,
-        calls: updatedCalls,
-        whatsappMessages: updatedWaMessages,
-        appointments: [newApt, ...(workingStore.appointments || [])],
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_BOOKED',
-        title: bookingSource === 'Walk-in' ? 'Walk-in Appointment Booked' : 'New Appointment Booked',
-        message: `${aptNum}: ${bookedPatient.name} (${bookedPatient.patientCode}) with ${doctor.name} on ${bookingDate} at ${formatTime12h(effectiveSelectedSlot)} (via ${bookingSource}).`,
-      });
+    const bookRes = await bookAppointmentFs({
+      patient: isNewWalkin ? null : resolvedPatient,
+      newPatientFields: isNewWalkin
+        ? {
+            name: walkinName.trim(),
+            phone: walkinPhone.trim(),
+            age: parsedAge,
+            bloodGroup: normalizedBloodGroup,
+          }
+        : null,
+      doctor,
+      appointmentDate: bookingDate,
+      timeSlot: effectiveSelectedSlot,
+      appointmentType,
+      status: 'Confirmed',
+      paymentStatus: bookingPaymentStatus,
+      paymentMethod: bookingPaymentStatus === 'Paid' ? bookingPaymentMethod : '',
+      source: bookingSource,
+      sourceRefId: matchesLinkedPatient ? prefillRefId : null,
+      notes: matchesLinkedPatient
+        ? `Booked from ${bookingSource} (${prefillRefId})`
+        : bookingSource === 'Walk-in'
+          ? 'Walk-in front desk booking'
+          : '',
+      bookedBy: user?.name || 'Front Desk',
     });
+
+    if (!bookRes.ok) {
+      setBookingError(bookRes.error || 'Could not book appointment.');
+      return;
+    }
+
+    const bookedPatient = bookRes.patient;
+    const aptNum = bookRes.appointment.appointmentNumber;
 
     setPatientLookup('');
     if (isNewWalkin) {
@@ -775,8 +695,8 @@ export function Appointments() {
     }
   };
 
-  const handleStatusUpdate = (aptId, nextStatus, { showUndo = false } = {}) => {
-    const target = (loadStore().appointments || []).find((a) => a._id === aptId);
+  const handleStatusUpdate = async (aptId, nextStatus, { showUndo = false } = {}) => {
+    const target = (store.appointments || []).find((a) => a._id === aptId);
     if (!target) return;
 
     if (nextStatus === 'Completed' && target.appointmentDate > getTodayYmd()) {
@@ -796,22 +716,14 @@ export function Appointments() {
     }
 
     const prevStatus = target.status;
-    mutateStore((current) => {
-      const next = {
-        ...current,
-        appointments: (current.appointments || []).map((a) =>
-          a._id === aptId ? { ...a, status: nextStatus } : a
-        ),
-      };
-      if (nextStatus === 'Confirmed' || nextStatus === 'Completed') {
-        return addNotificationToStore(next, {
-          type: 'APPOINTMENT_CONFIRMED',
-          title: `Appointment ${nextStatus}`,
-          message: `${target.appointmentNumber} (${target.patientId?.name || 'Patient'}) marked as ${nextStatus}.`,
-        });
-      }
-      return next;
-    });
+    const res = await updateAppointmentStatusFs(aptId, nextStatus);
+    if (!res.ok) {
+      setActionBanner({
+        tone: 'warning',
+        text: res.error || 'Could not update appointment status.',
+      });
+      return;
+    }
 
     setActionBanner({
       tone: 'success',
@@ -825,16 +737,15 @@ export function Appointments() {
     });
   };
 
-  const handleConfirmComplete = () => {
+  const handleConfirmComplete = async () => {
     if (!completeTarget) return;
     const id = completeTarget._id;
     setCompleteTarget(null);
-    handleStatusUpdate(id, 'Completed', { showUndo: true });
+    await handleStatusUpdate(id, 'Completed', { showUndo: true });
   };
 
-  const handleRestoreAppointment = (apt) => {
-    const latestStore = loadStore();
-    const target = (latestStore.appointments || []).find((a) => a._id === apt._id) || apt;
+  const handleRestoreAppointment = async (apt) => {
+    const target = (store.appointments || []).find((a) => a._id === apt._id) || apt;
     const currentToday = getTodayYmd();
 
     if (
@@ -849,7 +760,7 @@ export function Appointments() {
     }
 
     const docId = target.doctorId?._id || target.doctorId;
-    const docRecord = (latestStore.doctors || []).find((d) => d._id === docId);
+    const docRecord = (store.doctors || []).find((d) => d._id === docId);
     if (docRecord && docRecord.isActive === false) {
       setRestoreBlockedInfo({
         apt: target,
@@ -858,25 +769,8 @@ export function Appointments() {
       return;
     }
 
-    const slotTaken = (latestStore.appointments || []).find(
-      (a) =>
-        a._id !== target._id &&
-        a.status !== 'Cancelled' &&
-        a.status !== 'No-Show' &&
-        (a.doctorId?._id || a.doctorId) === docId &&
-        a.appointmentDate === target.appointmentDate &&
-        a.timeSlot === target.timeSlot
-    );
-    if (slotTaken) {
-      setRestoreBlockedInfo({
-        apt: target,
-        reason: `The ${formatTime12h(target.timeSlot)} slot on ${target.appointmentDate} has already been taken by ${slotTaken.patientId?.name || 'another patient'}. Click "Rebook Now" to choose another available time slot.`,
-      });
-      return;
-    }
-
     const patId = target.patientId?._id || target.patientId;
-    const patientAlreadyBooked = (latestStore.appointments || []).find(
+    const patientAlreadyBooked = (store.appointments || []).find(
       (a) =>
         a._id !== target._id &&
         (a.status === 'Pending' || a.status === 'Confirmed') &&
@@ -892,111 +786,57 @@ export function Appointments() {
       return;
     }
 
-    const restoredStatus = target.previousStatus || 'Confirmed';
-    const linkedCallIds = new Set(target.linkedCallIds || []);
-    if (target.source === 'Call' && target.sourceRefId) {
-      linkedCallIds.add(target.sourceRefId);
-    }
-    const linkedWaIds = new Set(target.linkedWaIds || []);
-    if (target.source === 'WhatsApp' && target.sourceRefId) {
-      linkedWaIds.add(target.sourceRefId);
-    }
-
-    mutateStore((current) => {
-      const updatedCalls = (current.calls || []).map((c) =>
-        linkedCallIds.has(c._id)
-          ? { ...c, appointmentGiven: true, appointmentNumber: target.appointmentNumber }
-          : c
-      );
-      const updatedWaMessages = (current.whatsappMessages || []).map((m) =>
-        linkedWaIds.has(m.id)
-          ? { ...m, appointmentBooked: true, appointmentNumber: target.appointmentNumber }
-          : m
-      );
-      const next = {
-        ...current,
-        calls: updatedCalls,
-        whatsappMessages: updatedWaMessages,
-        appointments: (current.appointments || []).map((a) =>
-          a._id === target._id
-            ? {
-                ...a,
-                status: restoredStatus,
-                cancellationReason: '',
-                noShowNote: '',
-              }
-            : a
-        ),
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_CONFIRMED',
-        title: 'Appointment Restored',
-        message: `${target.appointmentNumber} for ${target.patientId?.name || 'Patient'} restored to ${restoredStatus} (${target.appointmentDate} at ${formatTime12h(target.timeSlot)}).`,
+    const res = await restoreAppointmentFs(target._id);
+    if (!res.ok) {
+      setRestoreBlockedInfo({
+        apt: target,
+        reason: res.error || 'Slot is no longer available. Click "Rebook Now" to pick another slot.',
       });
-    });
+      return;
+    }
 
     setActionBanner({
       tone: 'success',
-      text: `Appointment ${target.appointmentNumber} restored to ${restoredStatus} and slot re-reserved.`,
+      text: `Appointment ${target.appointmentNumber} restored to ${res.restoredStatus || 'Confirmed'} and slot re-reserved.`,
     });
   };
 
-  const handleConfirmCancel = (e) => {
+  const handleConfirmCancel = async (e) => {
     e.preventDefault();
     if (!cancelTarget) return;
     const target = cancelTarget;
     const reasonText = cancelReason.trim();
 
-    mutateStore((current) => {
-      const matchedCallIds = [];
-      const updatedCalls = (current.calls || []).map((c) => {
-        const isLinked =
+    const matchedCallIds = (store.calls || [])
+      .filter(
+        (c) =>
           (target.source === 'Call' && target.sourceRefId && c._id === target.sourceRefId) ||
-          (target.appointmentNumber && c.appointmentNumber === target.appointmentNumber);
-        if (isLinked) {
-          matchedCallIds.push(c._id);
-          return { ...c, appointmentGiven: false, appointmentNumber: null };
-        }
-        return c;
-      });
+          (target.appointmentNumber && c.appointmentNumber === target.appointmentNumber)
+      )
+      .map((c) => c._id);
 
-      const matchedWaIds = [];
-      const updatedWaMessages = (current.whatsappMessages || []).map((m) => {
-        const isLinked =
+    const matchedWaIds = (store.whatsappMessages || [])
+      .filter(
+        (m) =>
           (target.source === 'WhatsApp' &&
             target.sourceRefId &&
             m.id === target.sourceRefId) ||
-          (target.appointmentNumber && m.appointmentNumber === target.appointmentNumber);
-        if (isLinked) {
-          matchedWaIds.push(m.id);
-          return { ...m, appointmentBooked: false, appointmentNumber: null };
-        }
-        return m;
-      });
+          (target.appointmentNumber && m.appointmentNumber === target.appointmentNumber)
+      )
+      .map((m) => m.id);
 
-      const next = {
-        ...current,
-        calls: updatedCalls,
-        whatsappMessages: updatedWaMessages,
-        appointments: (current.appointments || []).map((a) =>
-          a._id === target._id
-            ? {
-                ...a,
-                previousStatus: a.status,
-                status: 'Cancelled',
-                cancellationReason: reasonText,
-                linkedCallIds: matchedCallIds,
-                linkedWaIds: matchedWaIds,
-              }
-            : a
-        ),
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_CANCELLED',
-        title: 'Appointment Cancelled',
-        message: `${target.appointmentNumber} (${target.patientId?.name || 'Patient'}) on ${target.appointmentDate} at ${formatTime12h(target.timeSlot)} was cancelled${reasonText ? `: ${reasonText}` : '.'}`,
-      });
+    const res = await cancelAppointmentFs(target._id, {
+      reason: reasonText,
+      linkedCallIds: matchedCallIds,
+      linkedWaIds: matchedWaIds,
     });
+    if (!res.ok) {
+      setActionBanner({
+        tone: 'warning',
+        text: res.error || 'Could not cancel appointment.',
+      });
+      return;
+    }
 
     setCancelTarget(null);
     setCancelReason('');
@@ -1018,7 +858,7 @@ export function Appointments() {
     setEditPaymentMethod(currentMethod);
   };
 
-  const handleSavePayment = (e) => {
+  const handleSavePayment = async (e) => {
     e.preventDefault();
     if (!paymentTarget) return;
     const nextStatus = editPaymentStatus === 'Paid' ? 'Paid' : 'Unpaid';
@@ -1026,27 +866,9 @@ export function Appointments() {
     const aptNum = paymentTarget.appointmentNumber;
     const patName = paymentTarget.patientId?.name || 'Patient';
 
-    mutateStore((current) => {
-      const next = {
-        ...current,
-        appointments: (current.appointments || []).map((a) =>
-          a._id === paymentTarget._id
-            ? {
-                ...a,
-                paymentStatus: nextStatus,
-                paymentMethod: nextMethod,
-              }
-            : a
-        ),
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_CONFIRMED',
-        title: nextStatus === 'Paid' ? 'Payment Collected' : 'Payment Marked Unpaid',
-        message:
-          nextStatus === 'Paid'
-            ? `${aptNum} (${patName}) marked Paid via ${nextMethod}.`
-            : `${aptNum} (${patName}) payment status set to Unpaid.`,
-      });
+    await updateAppointmentPaymentFs(paymentTarget._id, {
+      paymentStatus: nextStatus,
+      paymentMethod: nextMethod,
     });
 
     setPaymentTarget(null);
@@ -1060,8 +882,7 @@ export function Appointments() {
   };
 
   const handleRebookAppointment = (apt) => {
-    const latestStore = loadStore();
-    const activeDocs = (latestStore.doctors || []).filter((d) => d.isActive !== false);
+    const activeDocs = (store.doctors || []).filter((d) => d.isActive !== false);
     const docId = apt.doctorId?._id || apt.doctorId || '';
     const activeDoc = activeDocs.find((d) => d._id === docId) || activeDocs[0];
     const patId = apt.patientId?._id || apt.patientId || '';
@@ -1074,10 +895,10 @@ export function Appointments() {
         const d = new Date();
         d.setDate(d.getDate() + offset);
         const candidateYmd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const slots = getAvailableSlotsForDoctorDate(latestStore, activeDoc._id, candidateYmd);
+        const slots = getAvailableSlotsForDoctorDate(store, activeDoc._id, candidateYmd);
         if (slots.length === 0) continue;
 
-        const hasSameDayBooking = (latestStore.appointments || []).some(
+        const hasSameDayBooking = (store.appointments || []).some(
           (a) =>
             a._id !== apt._id &&
             (a.status === 'Pending' || a.status === 'Confirmed') &&
@@ -1092,7 +913,7 @@ export function Appointments() {
         }
       }
       if (initialSlots.length === 0) {
-        initialSlots = getAvailableSlotsForDoctorDate(latestStore, activeDoc._id, initialDate);
+        initialSlots = getAvailableSlotsForDoctorDate(store, activeDoc._id, initialDate);
       }
     }
 
@@ -1107,7 +928,7 @@ export function Appointments() {
     setRebookError('');
   };
 
-  const handleConfirmRebookSubmit = (e) => {
+  const handleConfirmRebookSubmit = async (e) => {
     e.preventDefault();
     setRebookError('');
     if (!rebookTarget) return;
@@ -1129,17 +950,16 @@ export function Appointments() {
       return;
     }
 
-    const latestStore = loadStore();
     const patId = rebookTarget.patientId?._id || rebookTarget.patientId;
     const patient =
-      (latestStore.patients || []).find((p) => p._id === patId) || rebookTarget.patientId;
+      (store.patients || []).find((p) => p._id === patId) || rebookTarget.patientId;
     const doctor = doctors.find((d) => d._id === effectiveRebookDoctorId);
     if (!patient || !doctor) {
       setRebookError('Patient or active doctor record was not found.');
       return;
     }
 
-    const duplicateForPatient = (latestStore.appointments || []).find(
+    const duplicateForPatient = (store.appointments || []).find(
       (a) =>
         a._id !== rebookTarget._id &&
         (a.status === 'Pending' || a.status === 'Confirmed') &&
@@ -1154,87 +974,20 @@ export function Appointments() {
       return;
     }
 
-    const slotConflict = (latestStore.appointments || []).find(
-      (a) =>
-        a._id !== rebookTarget._id &&
-        a.status !== 'Cancelled' &&
-        a.status !== 'No-Show' &&
-        (a.doctorId?._id || a.doctorId) === doctor._id &&
-        a.appointmentDate === rebookDate &&
-        a.timeSlot === effectiveRebookSlot
-    );
-    if (slotConflict) {
-      setRebookError(
-        `The ${formatTime12h(effectiveRebookSlot)} slot is already booked. Please choose another available time slot.`
-      );
+    const res = await rebookAppointmentFs(rebookTarget._id, {
+      doctor,
+      appointmentDate: rebookDate,
+      timeSlot: effectiveRebookSlot,
+      appointmentType: rebookType,
+      paymentStatus: rebookPaymentStatus,
+      paymentMethod: rebookPaymentStatus === 'Paid' ? rebookPaymentMethod : '',
+      bookedBy: user?.name || 'Front Desk',
+    });
+
+    if (!res.ok) {
+      setRebookError(res.error || 'Could not rebook appointment.');
       return;
     }
-
-    const oldDate = rebookTarget.appointmentDate;
-    const oldSlot = rebookTarget.timeSlot;
-    const oldAptNum = rebookTarget.appointmentNumber;
-    const aptNum = `APT-${rebookDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const nowIso = new Date().toISOString();
-
-    const linkedCallIds = new Set(rebookTarget.linkedCallIds || []);
-    if (rebookTarget.source === 'Call' && rebookTarget.sourceRefId) {
-      linkedCallIds.add(rebookTarget.sourceRefId);
-    }
-    const linkedWaIds = new Set(rebookTarget.linkedWaIds || []);
-    if (rebookTarget.source === 'WhatsApp' && rebookTarget.sourceRefId) {
-      linkedWaIds.add(rebookTarget.sourceRefId);
-    }
-
-    mutateStore((current) => {
-      const updatedCalls = (current.calls || []).map((c) =>
-        linkedCallIds.has(c._id) && !c.appointmentNumber
-          ? { ...c, appointmentGiven: true, appointmentNumber: aptNum }
-          : c
-      );
-      const updatedWaMessages = (current.whatsappMessages || []).map((m) =>
-        linkedWaIds.has(m.id) && !m.appointmentNumber
-          ? { ...m, appointmentBooked: true, appointmentNumber: aptNum }
-          : m
-      );
-
-      const updatedAppointments = (current.appointments || []).map((a) =>
-        a._id === rebookTarget._id
-          ? {
-              ...a,
-              appointmentNumber: aptNum,
-              patientId: patient,
-              doctorId: doctor,
-              appointmentDate: rebookDate,
-              timeSlot: effectiveRebookSlot,
-              appointmentType: rebookType,
-              status: 'Confirmed',
-              cancellationReason: '',
-              noShowNote: '',
-              paymentStatus: rebookPaymentStatus,
-              paymentMethod:
-                rebookPaymentStatus === 'Paid' ? rebookPaymentMethod : '',
-              source:
-                !a.source || a.source === 'Reception' ? 'Walk-in' : a.source,
-              rebookedFrom: `${oldDate} ${formatTime12h(oldSlot)}`,
-              bookedBy: user?.name || a.bookedBy || 'Front Desk',
-              createdAt: nowIso,
-              notes: `Rebooked from cancelled ${oldAptNum} (${oldDate} ${formatTime12h(oldSlot)})`,
-            }
-          : a
-      );
-
-      const next = {
-        ...current,
-        calls: updatedCalls,
-        whatsappMessages: updatedWaMessages,
-        appointments: updatedAppointments,
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_BOOKED',
-        title: 'Appointment Rebooked & Confirmed',
-        message: `${aptNum}: ${patient.name} rebooked with ${doctor.name} on ${rebookDate} at ${formatTime12h(effectiveRebookSlot)} (was cancelled ${oldDate} ${formatTime12h(oldSlot)}).`,
-      });
-    });
 
     if (statusFilter === 'Cancelled' || statusFilter === 'No-Show' || statusFilter === 'Overdue') {
       setStatusFilter('All Statuses');
@@ -1242,14 +995,14 @@ export function Appointments() {
     setRebookTarget(null);
     setActionBanner({
       tone: 'success',
-      text: `Rebooked ${patient.name} — status changed to Confirmed (${aptNum}) for ${rebookDate} at ${formatTime12h(effectiveRebookSlot)}.`,
+      text: `Rebooked ${patient.name} — status changed to Confirmed (${res.appointmentNumber}) for ${rebookDate} at ${formatTime12h(effectiveRebookSlot)}.`,
     });
   };
 
   const openEditPatientModal = (apt) => {
     const targetId = apt?.patientId?._id || apt?.patientId;
     if (!targetId) return;
-    const latestPatient = (loadStore().patients || []).find(
+    const latestPatient = (store.patients || []).find(
       (p) => p._id === targetId
     );
     if (!latestPatient) return;
@@ -1270,11 +1023,15 @@ export function Appointments() {
     setEditPatientError('');
   };
 
-  const handleSaveEditPatient = (e) => {
+  const handleSaveEditPatient = async (e) => {
     e.preventDefault();
     if (!editPatientTarget) return;
     setEditPatientError('');
-    const result = updatePatientAcrossStore(editPatientTarget._id, editPatientForm);
+    const result = await updatePatientAcrossFirestore(
+      editPatientTarget._id,
+      editPatientForm,
+      store.patients || []
+    );
     if (!result.ok) {
       setEditPatientError(result.error);
       return;
@@ -1286,7 +1043,7 @@ export function Appointments() {
     });
   };
 
-  const handleRescheduleSubmit = (e) => {
+  const handleRescheduleSubmit = async (e) => {
     e.preventDefault();
     setRescheduleError('');
     if (!rescheduleTarget || !rescheduleDate || !effectiveRescheduleSlot) {
@@ -1312,9 +1069,8 @@ export function Appointments() {
       return;
     }
 
-    const latestStore = loadStore();
     const docId = rescheduleTarget.doctorId?._id || rescheduleTarget.doctorId;
-    const docRecord = (latestStore.doctors || []).find((d) => d._id === docId);
+    const docRecord = (store.doctors || []).find((d) => d._id === docId);
     if (docRecord && docRecord.isActive === false) {
       setRescheduleError(
         `Cannot reschedule because ${docRecord.name} is currently marked Inactive.`
@@ -1323,7 +1079,7 @@ export function Appointments() {
     }
 
     const patId = rescheduleTarget.patientId?._id || rescheduleTarget.patientId;
-    const patientConflict = (latestStore.appointments || []).find(
+    const patientConflict = (store.appointments || []).find(
       (a) =>
         a._id !== rescheduleTarget._id &&
         (a.status === 'Pending' || a.status === 'Confirmed') &&
@@ -1338,59 +1094,22 @@ export function Appointments() {
       return;
     }
 
-    const slotConflict = (latestStore.appointments || []).find(
-      (a) =>
-        a._id !== rescheduleTarget._id &&
-        a.status !== 'Cancelled' &&
-        a.status !== 'No-Show' &&
-        (a.doctorId?._id || a.doctorId) === docId &&
-        a.appointmentDate === rescheduleDate &&
-        a.timeSlot === effectiveRescheduleSlot
-    );
-    if (slotConflict) {
-      setRescheduleError(
-        `The ${formatTime12h(effectiveRescheduleSlot)} slot on ${rescheduleDate} is already booked. Please choose another available slot.`
-      );
-      return;
-    }
-
     const oldDate = rescheduleTarget.appointmentDate;
     const oldSlot = rescheduleTarget.timeSlot;
     const aptNum = rescheduleTarget.appointmentNumber;
-    const patName = rescheduleTarget.patientId?.name || 'Patient';
     const reasonText = rescheduleReason.trim();
-    const historyEntry = {
-      id: `rs-${Date.now()}`,
-      fromDate: oldDate,
-      fromSlot: oldSlot,
-      toDate: rescheduleDate,
-      toSlot: effectiveRescheduleSlot,
-      reason: reasonText,
-      rescheduledAt: new Date().toISOString(),
-      rescheduledBy: user?.name || 'Front Desk',
-    };
 
-    mutateStore((current) => {
-      const next = {
-        ...current,
-        appointments: (current.appointments || []).map((a) =>
-          a._id === rescheduleTarget._id
-            ? {
-                ...a,
-                appointmentDate: rescheduleDate,
-                timeSlot: effectiveRescheduleSlot,
-                isRescheduled: true,
-                rescheduleHistory: [...(a.rescheduleHistory || []), historyEntry],
-              }
-            : a
-        ),
-      };
-      return addNotificationToStore(next, {
-        type: 'APPOINTMENT_RESCHEDULED',
-        title: 'Appointment Rescheduled',
-        message: `${aptNum} (${patName}) moved from ${oldDate} ${formatTime12h(oldSlot)} to ${rescheduleDate} ${formatTime12h(effectiveRescheduleSlot)}${reasonText ? ` — ${reasonText}` : '.'}`,
-      });
+    const res = await rescheduleAppointmentFs(rescheduleTarget._id, {
+      newDate: rescheduleDate,
+      newTimeSlot: effectiveRescheduleSlot,
+      reason: reasonText,
+      rescheduledBy: user?.name || 'Front Desk',
     });
+
+    if (!res.ok) {
+      setRescheduleError(res.error || 'Could not reschedule appointment.');
+      return;
+    }
 
     setRescheduleTarget(null);
     setRescheduleReason('');
@@ -2829,7 +2548,7 @@ export function Appointments() {
                     Patient
                   </label>
                   <select
-                    value={selectedPatientId}
+                    value={effectiveSelectedPatientId}
                     onChange={(e) => setSelectedPatientId(e.target.value)}
                     className="w-full px-3 py-2.5 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
                   >

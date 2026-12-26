@@ -16,44 +16,28 @@ import {
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
-import { getStoredUser, USER_UPDATE_EVENT } from '../utils/auth';
 import {
   getGreeting,
   getTodayYmd,
   formatTime12h,
   formatRelativeTime,
 } from '../utils/formatters';
-import { loadStore, STORE_UPDATE_EVENT } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
 
 const CHART_COLORS = ['#075B5B', '#159A9A', '#4BB5B4', '#8CD3D2', '#C9E9E8'];
 
 export function Dashboard() {
-  const [user, setUser] = useState(getStoredUser);
+  const { user, staffAccounts, calls, whatsappMessages, appointments } = useCrm();
 
   const [now, setNow] = useState(() => new Date());
-  const [store, setStore] = useState(loadStore);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    const handleSync = () => {
-      setStore(loadStore());
-      setUser(getStoredUser());
-    };
-    const handleUserSync = () => setUser(getStoredUser());
-    window.addEventListener(STORE_UPDATE_EVENT, handleSync);
-    window.addEventListener(USER_UPDATE_EVENT, handleUserSync);
-    return () => {
-      window.removeEventListener(STORE_UPDATE_EVENT, handleSync);
-      window.removeEventListener(USER_UPDATE_EVENT, handleUserSync);
-    };
-  }, []);
-
   const displayName = useMemo(() => {
-    const liveAccount = (store.staffAccounts || []).find(
+    const liveAccount = (staffAccounts || []).find(
       (acc) =>
         (user?.id && acc.id === user.id) ||
         (user?.employeeId &&
@@ -61,18 +45,18 @@ export function Dashboard() {
             String(user.employeeId).toUpperCase())
     );
     return liveAccount?.name || user?.name || 'Clinic Staff';
-  }, [store.staffAccounts, user]);
+  }, [staffAccounts, user]);
 
   const todayYmd = getTodayYmd();
 
   const scopedAppointments = useMemo(
-    () => store.appointments || [],
-    [store.appointments]
+    () => appointments || [],
+    [appointments]
   );
 
   const stats = useMemo(() => {
-    const callList = store.calls || [];
-    const waList = (store.whatsappMessages || []).filter((m) => m.type !== 'Outgoing');
+    const callList = calls || [];
+    const waList = (whatsappMessages || []).filter((m) => m.type !== 'Outgoing');
     const aptList = scopedAppointments;
 
     return {
@@ -97,7 +81,7 @@ export function Dashboard() {
         (a) => a.appointmentDate >= todayYmd && ['Pending', 'Confirmed'].includes(a.status)
       ).length,
     };
-  }, [store.calls, store.whatsappMessages, scopedAppointments, todayYmd]);
+  }, [calls, whatsappMessages, scopedAppointments, todayYmd]);
 
   const latestBookedAppointment = useMemo(() => {
     if (scopedAppointments.length === 0) return null;
@@ -124,14 +108,48 @@ export function Dashboard() {
   }, [scopedAppointments, todayYmd]);
 
   const recentEnquiries = useMemo(
-    () => (store.whatsappMessages || []).slice(0, 4),
-    [store.whatsappMessages]
+    () => (whatsappMessages || []).slice(0, 4),
+    [whatsappMessages]
   );
 
-  const recentActivity = useMemo(
-    () => (store.notifications || []).slice(0, 5),
-    [store.notifications]
-  );
+  const recentActivity = useMemo(() => {
+    const items = [];
+    (scopedAppointments || []).forEach((a) => {
+      items.push({
+        id: `apt-${a._id}`,
+        type: a.isRescheduled ? 'APPOINTMENT_RESCHEDULED' : 'APPOINTMENT_CONFIRMED',
+        title: a.isRescheduled
+          ? 'Appointment Rescheduled'
+          : `Appointment ${a.status || 'Scheduled'}`,
+        message: `${a.patientId?.name || 'Patient'} with ${a.doctorId?.name || 'Dr. Babu'} — ${a.appointmentDate} at ${formatTime12h(a.timeSlot)}.`,
+        createdAt: a.updatedAt || a.createdAt || '',
+      });
+    });
+    (calls || []).forEach((c) => {
+      items.push({
+        id: `call-${c._id}`,
+        type: c.callType === 'Outgoing' ? 'NEW_PATIENT' : 'INCOMING_CALL',
+        title:
+          c.callType === 'Outgoing' ? 'Outgoing Call Logged' : 'Incoming Call Logged',
+        message: `${c.callerName || 'Caller'} (${c.callerPhone || '—'})`,
+        createdAt: c.callDateTime || c.createdAt || '',
+      });
+    });
+    (whatsappMessages || []).forEach((m) => {
+      items.push({
+        id: `wa-${m.id}`,
+        type: 'NEW_WHATSAPP_ENQUIRY',
+        title: 'WhatsApp Enquiry',
+        message: `${m.patientName || m.phone}: ${String(m.message || '').slice(0, 72)}`,
+        createdAt: m.receivedAt || m.date || '',
+      });
+    });
+    return items
+      .sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      )
+      .slice(0, 5);
+  }, [scopedAppointments, calls, whatsappMessages]);
 
   const busyDaySet = useMemo(() => {
     const set = new Set();

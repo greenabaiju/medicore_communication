@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   UserCog,
   UserPlus,
@@ -19,17 +19,14 @@ import {
 } from 'lucide-react';
 import { StatCard } from '../components/ui/StatCard';
 import { Modal } from '../components/ui/Modal';
-import { getStoredUser, updateStoredUser } from '../utils/auth';
 import { getInitials, getTodayYmd } from '../utils/formatters';
 import {
-  loadStore,
-  mutateStore,
-  addNotificationToStore,
   generateNextEmployeeId,
   isValidEmail,
   isValidPhone,
-  STORE_UPDATE_EVENT,
 } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
+import { callManageStaffApi } from '../firebase/crmActions';
 
 const ROLE_META = {
   admin: {
@@ -53,8 +50,12 @@ function generateStrongPassword(role = 'receptionist') {
 }
 
 export function StaffManagement() {
-  const currentUser = getStoredUser();
-  const [store, setStore] = useState(loadStore);
+  const {
+    user: currentUser,
+    staffAccounts,
+    doctors: allDoctors,
+    appointments: allAppointments,
+  } = useCrm();
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -97,14 +98,6 @@ export function StaffManagement() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState('');
 
-  useEffect(() => {
-    const sync = () => setStore(loadStore());
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
-
-  const staffAccounts = useMemo(() => store.staffAccounts || [], [store.staffAccounts]);
-
   const stats = useMemo(() => {
     const total = staffAccounts.length;
     const active = staffAccounts.filter((s) => s.isActive !== false).length;
@@ -144,7 +137,7 @@ export function StaffManagement() {
   }, [staffAccounts, searchTerm, roleFilter, statusFilter]);
 
   const openCreateModal = (defaultRole = 'receptionist') => {
-    const latestAccounts = loadStore().staffAccounts || [];
+    const latestAccounts = staffAccounts || [];
     const suggestedId = generateNextEmployeeId(latestAccounts, defaultRole);
     const suggestedPwd = generateStrongPassword(defaultRole);
     setEditingId(null);
@@ -160,7 +153,7 @@ export function StaffManagement() {
         defaultRole === 'admin'
           ? 'Hospital Administration'
           : defaultRole === 'doctor'
-            ? 'General Medicine'
+            ? 'Chest, Skin & Allergy'
             : 'Front Desk',
       specialization: defaultRole === 'doctor' ? 'Consultant Physician' : '',
       shift: 'Morning',
@@ -192,7 +185,7 @@ export function StaffManagement() {
   };
 
   const handleRoleChangeInForm = (nextRole) => {
-    const latestAccounts = loadStore().staffAccounts || [];
+    const latestAccounts = staffAccounts || [];
     const suggestedId = generateNextEmployeeId(latestAccounts, nextRole);
     const suggestedPwd = generateStrongPassword(nextRole);
     setFormState((prev) => ({
@@ -203,7 +196,7 @@ export function StaffManagement() {
         nextRole === 'admin'
           ? 'Hospital Administration'
           : nextRole === 'doctor'
-            ? 'General Medicine'
+            ? 'Chest, Skin & Allergy'
             : 'Front Desk',
       specialization: nextRole === 'doctor' ? 'Consultant Physician' : '',
       shift: 'Morning',
@@ -231,7 +224,7 @@ export function StaffManagement() {
     }
   };
 
-  const handleSubmitStaff = (e) => {
+  const handleSubmitStaff = async (e) => {
     e.preventDefault();
     setFormError('');
 
@@ -247,7 +240,7 @@ export function StaffManagement() {
       return;
     }
     if (!trimmedEmpId || !/^[A-Z0-9_-]{3,20}$/.test(trimmedEmpId)) {
-      setFormError('Employee ID must be 3–20 alphanumeric characters (e.g. REC003, DOC002).');
+      setFormError('Employee ID must be 3–20 alphanumeric characters (e.g. REC004, DOC002).');
       return;
     }
     if (!trimmedEmail || !isValidEmail(trimmedEmail)) {
@@ -259,7 +252,7 @@ export function StaffManagement() {
       return;
     }
 
-    const latestAccounts = loadStore().staffAccounts || [];
+    const latestAccounts = staffAccounts || [];
     const dupEmpId = latestAccounts.find(
       (a) =>
         a.id !== editingId &&
@@ -294,91 +287,39 @@ export function StaffManagement() {
         return;
       }
 
-      const prefix =
-        formState.role === 'admin'
-          ? 'adm'
-          : formState.role === 'doctor'
-            ? 'doc'
-            : 'rec';
-      const newId = `${prefix}-${Date.now()}`;
-      const createdAccount = {
-        id: newId,
-        employeeId: trimmedEmpId,
-        name: trimmedName,
-        email: trimmedEmail,
-        password: formState.password,
+      const apiRes = await callManageStaffApi('create', {
         role: formState.role,
+        name: trimmedName,
+        employeeId: trimmedEmpId,
+        email: trimmedEmail,
         phone: trimmedPhone,
         department:
           trimmedDept ||
           (formState.role === 'admin'
             ? 'Hospital Administration'
             : formState.role === 'doctor'
-              ? 'General Medicine'
+              ? 'Chest, Skin & Allergy'
               : 'Front Desk'),
-        ...(formState.role === 'doctor'
-          ? { specialization: trimmedSpec || 'Consultant Physician' }
-          : {}),
-        ...(formState.role === 'receptionist'
-          ? { shift: formState.shift || 'Morning' }
-          : {}),
-        isActive: formState.isActive,
-        createdAt: new Date().toISOString(),
-      };
-
-      mutateStore((current) => {
-        let nextDoctors = current.doctors || [];
-        let nextReceptionists = current.receptionists || [];
-
-        if (createdAccount.role === 'doctor') {
-          nextDoctors = [
-            ...nextDoctors,
-            {
-              _id: newId,
-              employeeId: createdAccount.employeeId,
-              name: createdAccount.name,
-              department: createdAccount.department,
-              specialization: createdAccount.specialization,
-              email: createdAccount.email,
-              phone: createdAccount.phone,
-              isActive: createdAccount.isActive,
-            },
-          ];
-        } else if (createdAccount.role === 'receptionist') {
-          nextReceptionists = [
-            ...nextReceptionists,
-            {
-              _id: newId,
-              employeeId: createdAccount.employeeId,
-              name: createdAccount.name,
-              email: createdAccount.email,
-              phone: createdAccount.phone,
-              shift: createdAccount.shift,
-              isActive: createdAccount.isActive,
-            },
-          ];
-        }
-
-        const next = {
-          ...current,
-          staffAccounts: [createdAccount, ...(current.staffAccounts || [])],
-          doctors: nextDoctors,
-          receptionists: nextReceptionists,
-        };
-        return addNotificationToStore(next, {
-          type: 'NEW_PATIENT',
-          title: 'New Staff Login Created',
-          message: `${createdAccount.name} (${createdAccount.employeeId} • ${ROLE_META[createdAccount.role]?.label}) login created by Admin.`,
-        });
+        specialization:
+          formState.role === 'doctor'
+            ? trimmedSpec || 'Consultant Physician'
+            : '',
+        shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
+        password: formState.password,
       });
+
+      if (!apiRes.ok) {
+        setFormError(apiRes.error || 'Could not create staff login.');
+        return;
+      }
 
       setAssignedCreds({
         action: 'created',
-        name: createdAccount.name,
-        role: createdAccount.role,
-        employeeId: createdAccount.employeeId,
-        email: createdAccount.email,
-        password: createdAccount.password,
+        name: trimmedName,
+        role: formState.role,
+        employeeId: trimmedEmpId,
+        email: trimmedEmail,
+        password: formState.password,
       });
       setCopiedCreds(false);
       setActionBanner('');
@@ -386,141 +327,55 @@ export function StaffManagement() {
       return;
     }
 
-    // Edit existing staff account
-    const isSelf = currentUser?.id === editingId;
+    // Edit existing staff account via Firebase Admin API
+    const isSelf = currentUser?.id === editingId || currentUser?.uid === editingId;
     const effectiveActive = isSelf ? true : formState.isActive;
 
-    mutateStore((current) => {
-      const target = (current.staffAccounts || []).find((a) => a.id === editingId);
-      if (!target) return current;
-
-      const updatedAccount = {
-        ...target,
-        name: trimmedName,
-        employeeId: trimmedEmpId,
-        email: trimmedEmail,
-        phone: trimmedPhone,
-        department: trimmedDept || target.department || '',
-        ...(target.role === 'doctor'
-          ? { specialization: trimmedSpec || target.specialization || 'Consultant Physician' }
-          : {}),
-        ...(target.role === 'receptionist'
-          ? { shift: formState.shift || target.shift || 'Morning' }
-          : {}),
-        isActive: effectiveActive,
-      };
-
-      let nextDoctors = current.doctors || [];
-      let nextReceptionists = current.receptionists || [];
-      let nextAppointments = current.appointments || [];
-
-      if (target.role === 'doctor') {
-        nextDoctors = nextDoctors.map((d) =>
-          d._id === editingId
-            ? {
-                ...d,
-                employeeId: updatedAccount.employeeId,
-                name: updatedAccount.name,
-                email: updatedAccount.email,
-                phone: updatedAccount.phone,
-                department: updatedAccount.department,
-                specialization: updatedAccount.specialization,
-                isActive: updatedAccount.isActive,
-              }
-            : d
-        );
-        nextAppointments = nextAppointments.map((a) =>
-          (a.doctorId?._id || a.doctorId) === editingId && typeof a.doctorId === 'object'
-            ? {
-                ...a,
-                doctorId: {
-                  ...a.doctorId,
-                  employeeId: updatedAccount.employeeId,
-                  name: updatedAccount.name,
-                  email: updatedAccount.email,
-                  phone: updatedAccount.phone,
-                  department: updatedAccount.department,
-                  specialization: updatedAccount.specialization,
-                },
-              }
-            : a
-        );
-      } else if (target.role === 'receptionist') {
-        nextReceptionists = nextReceptionists.map((r) =>
-          r._id === editingId
-            ? {
-                ...r,
-                employeeId: updatedAccount.employeeId,
-                name: updatedAccount.name,
-                email: updatedAccount.email,
-                phone: updatedAccount.phone,
-                shift: updatedAccount.shift,
-                isActive: updatedAccount.isActive,
-              }
-            : r
-        );
-      }
-
-      return {
-        ...current,
-        staffAccounts: (current.staffAccounts || []).map((a) =>
-          a.id === editingId ? updatedAccount : a
-        ),
-        doctors: nextDoctors,
-        receptionists: nextReceptionists,
-        appointments: nextAppointments,
-      };
+    const apiRes = await callManageStaffApi('update', {
+      uid: editingId,
+      name: trimmedName,
+      employeeId: trimmedEmpId,
+      email: trimmedEmail,
+      phone: trimmedPhone,
+      department: trimmedDept,
+      specialization: formState.role === 'doctor' ? trimmedSpec : '',
+      shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
+      isActive: effectiveActive,
     });
 
-    if (isSelf) {
-      updateStoredUser({
-        name: trimmedName,
-        employeeId: trimmedEmpId,
-        email: trimmedEmail,
-        phone: trimmedPhone,
-        department: trimmedDept,
-      });
+    if (!apiRes.ok) {
+      setFormError(apiRes.error || 'Could not update staff account.');
+      return;
     }
 
-    setActionBanner(`Updated staff account for ${trimmedName} (${trimmedEmpId}).`);
+    setActionBanner(`Updated staff account for ${trimmedName} (${trimmedEmpId}) in Firebase.`);
     setFormOpen(false);
   };
 
-  const applyToggleActive = (acc) => {
+  const applyToggleActive = async (acc) => {
     const nextActive = acc.isActive === false;
-    mutateStore((current) => ({
-      ...current,
-      staffAccounts: (current.staffAccounts || []).map((a) =>
-        a.id === acc.id ? { ...a, isActive: nextActive } : a
-      ),
-      doctors:
-        acc.role === 'doctor'
-          ? (current.doctors || []).map((d) =>
-              d._id === acc.id ? { ...d, isActive: nextActive } : d
-            )
-          : current.doctors,
-      receptionists:
-        acc.role === 'receptionist'
-          ? (current.receptionists || []).map((r) =>
-              r._id === acc.id ? { ...r, isActive: nextActive } : r
-            )
-          : current.receptionists,
-    }));
+    const apiRes = await callManageStaffApi('update', {
+      uid: acc.uid || acc.id,
+      isActive: nextActive,
+    });
+    if (!apiRes.ok) {
+      setActionBanner(apiRes.error || 'Could not change account status.');
+      return;
+    }
     setActionBanner(
       `${acc.name} (${acc.employeeId}) has been ${nextActive ? 'activated' : 'deactivated'}.`
     );
   };
 
   const handleRequestToggleStatus = (acc) => {
-    if (acc.id === currentUser?.id) return;
+    if (acc.id === currentUser?.id || acc.uid === currentUser?.uid) return;
     if (acc.isActive !== false) {
-      const latest = loadStore();
       const todayYmd = getTodayYmd();
       const upcomingCount =
-        acc.role === 'doctor'
-          ? (latest.appointments || []).filter(
+        acc.role === 'doctor' || acc.role === 'admin'
+          ? (allAppointments || []).filter(
               (a) =>
-                (a.doctorId?._id || a.doctorId) === acc.id &&
+                (a.doctorUid === acc.id || (a.doctorId?._id || a.doctorId) === acc.id) &&
                 a.status !== 'Cancelled' &&
                 a.status !== 'Completed' &&
                 a.status !== 'No-Show' &&
@@ -528,8 +383,8 @@ export function StaffManagement() {
             ).length
           : 0;
       const isSoleActiveDoctor =
-        acc.role === 'doctor' &&
-        (latest.doctors || []).filter((d) => d.isActive !== false).length <= 1;
+        (acc.role === 'doctor' || acc.role === 'admin') &&
+        (allDoctors || []).filter((d) => d.isActive !== false).length <= 1;
 
       setDeactivateTarget({
         account: acc,
@@ -541,9 +396,9 @@ export function StaffManagement() {
     applyToggleActive(acc);
   };
 
-  const handleConfirmDeactivate = () => {
+  const handleConfirmDeactivate = async () => {
     if (!deactivateTarget) return;
-    applyToggleActive(deactivateTarget.account);
+    await applyToggleActive(deactivateTarget.account);
     setDeactivateTarget(null);
   };
 
@@ -556,7 +411,7 @@ export function StaffManagement() {
     setResetError('');
   };
 
-  const handleConfirmResetPassword = (e) => {
+  const handleConfirmResetPassword = async (e) => {
     e.preventDefault();
     if (!resetTarget) return;
     setResetError('');
@@ -570,12 +425,14 @@ export function StaffManagement() {
     }
 
     const target = resetTarget;
-    mutateStore((current) => ({
-      ...current,
-      staffAccounts: (current.staffAccounts || []).map((a) =>
-        a.id === target.id ? { ...a, password: resetPwd } : a
-      ),
-    }));
+    const apiRes = await callManageStaffApi('reset-password', {
+      uid: target.uid || target.id,
+      password: resetPwd,
+    });
+    if (!apiRes.ok) {
+      setResetError(apiRes.error || 'Could not reset staff password.');
+      return;
+    }
 
     setAssignedCreds({
       action: 'reset',
@@ -589,53 +446,26 @@ export function StaffManagement() {
     setResetTarget(null);
   };
 
-  const handleConfirmDeleteStaff = () => {
+  const handleConfirmDeleteStaff = async () => {
     if (!deleteTarget) return;
     setDeleteError('');
-    const latest = loadStore();
 
-    if (deleteTarget.id === currentUser?.id) {
+    if (deleteTarget.id === currentUser?.id || deleteTarget.uid === currentUser?.uid) {
       setDeleteError('You cannot delete your own active administrator account.');
       return;
     }
 
-    if (deleteTarget.role === 'doctor') {
-      const activeDoctors = (latest.doctors || []).filter((d) => d.isActive !== false);
-      if (activeDoctors.length <= 1 && deleteTarget.isActive !== false) {
-        setDeleteError(
-          'Cannot delete the only active doctor in the clinic. Add or activate another doctor first.'
-        );
-        return;
-      }
-      const activeApts = (latest.appointments || []).filter(
-        (a) =>
-          (a.doctorId?._id || a.doctorId) === deleteTarget.id &&
-          (a.status === 'Pending' || a.status === 'Confirmed')
-      );
-      if (activeApts.length > 0) {
-        setDeleteError(
-          `Cannot delete ${deleteTarget.name} because they have ${activeApts.length} active upcoming ${activeApts.length === 1 ? 'appointment' : 'appointments'}.`
-        );
-        return;
-      }
+    const removed = deleteTarget;
+    const apiRes = await callManageStaffApi('delete', {
+      uid: removed.uid || removed.id,
+    });
+    if (!apiRes.ok) {
+      setDeleteError(apiRes.error || 'Could not delete staff account.');
+      return;
     }
 
-    const removed = deleteTarget;
-    mutateStore((current) => ({
-      ...current,
-      staffAccounts: (current.staffAccounts || []).filter((a) => a.id !== removed.id),
-      doctors:
-        removed.role === 'doctor'
-          ? (current.doctors || []).filter((d) => d._id !== removed.id)
-          : current.doctors,
-      receptionists:
-        removed.role === 'receptionist'
-          ? (current.receptionists || []).filter((r) => r._id !== removed.id)
-          : current.receptionists,
-    }));
-
     setDeleteTarget(null);
-    setActionBanner(`Removed staff account ${removed.name} (${removed.employeeId}).`);
+    setActionBanner(`Removed staff account ${removed.name} (${removed.employeeId}) from Firebase.`);
   };
 
   return (

@@ -1,0 +1,100 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function staffPath() {
+      return /databases/$(database)/documents/staff/$(request.auth.uid);
+    }
+
+    function staffData() {
+      return get(staffPath()).data;
+    }
+
+    function isActiveStaff() {
+      return isSignedIn()
+        && exists(staffPath())
+        && staffData().isActive != false;
+    }
+
+    function isDoctorOrAdmin() {
+      return isActiveStaff()
+        && (staffData().role == 'doctor' || staffData().role == 'admin');
+    }
+
+    // Employee ID -> email lookup used during sign-in & password reset (single-doc get only)
+    match /loginDirectory/{empId} {
+      allow get: if true;
+      allow list: if isDoctorOrAdmin();
+      allow write: if isDoctorOrAdmin();
+    }
+
+    // Clinic staff profiles (keyed by Firebase Auth UID)
+    match /staff/{uid} {
+      allow read: if isActiveStaff();
+      allow create, delete: if isDoctorOrAdmin();
+      allow update: if isDoctorOrAdmin()
+        || (
+          isActiveStaff()
+          && request.auth.uid == uid
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role',
+            'isActive',
+            'employeeId',
+            'uid'
+          ])
+        );
+    }
+
+    // Registered patients (soft-archived via isArchived: true)
+    match /patients/{patientId} {
+      allow read, create, update: if isActiveStaff();
+      allow delete: if isDoctorOrAdmin();
+    }
+
+    // Appointments (enforces payment gate before Completed status)
+    match /appointments/{appointmentId} {
+      allow read: if isActiveStaff();
+      allow create, update: if isActiveStaff()
+        && (
+          request.resource.data.status != 'Completed'
+          || request.resource.data.paymentStatus == 'Paid'
+        );
+      allow delete: if isDoctorOrAdmin();
+    }
+
+    // Atomic slot locks preventing double-booking ({doctorId}_{date}_{slot})
+    match /slotLocks/{lockId} {
+      allow read, write: if isActiveStaff();
+    }
+
+    // Incoming & Outgoing clinic call logs
+    match /calls/{callId} {
+      allow read, write: if isActiveStaff();
+    }
+
+    // Incoming Meta WhatsApp Business Cloud API messages
+    match /whatsappMessages/{msgId} {
+      allow read, write: if isActiveStaff();
+    }
+
+    // Sequential ID counters (PT-XXXXX, etc.)
+    match /counters/{counterId} {
+      allow read, write: if isActiveStaff();
+    }
+
+    // Clinic settings (Dr. Babu / Admin write-only, all active staff can read)
+    match /settings/{settingId} {
+      allow read: if isActiveStaff();
+      allow write: if isDoctorOrAdmin();
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -7,12 +7,9 @@ import {
   ArrowRight,
   UserRound,
 } from "lucide-react";
-import {
-  getStoredUser,
-  saveAuthSession,
-  getRoleDashboardPath,
-} from "../utils/auth";
-import { authenticateDummyUser } from "../data/dummyStore";
+import { getRoleDashboardPath } from "../utils/auth";
+import { useCrm } from "../firebase/useCrm";
+import { signInWithIdOrEmail } from "../firebase/authService";
 
 const LAST_ID_KEY = 'medicore_remembered_login_id';
 
@@ -34,15 +31,16 @@ function LoginPage() {
     }
   });
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const navigate = useNavigate();
+  const { user, authLoading } = useCrm();
 
   useEffect(() => {
-    const existing = getStoredUser();
-    if (existing) {
-      navigate(getRoleDashboardPath(existing.role), { replace: true });
+    if (!authLoading && user) {
+      navigate(getRoleDashboardPath(user.role), { replace: true });
     }
-  }, [navigate]);
+  }, [authLoading, user, navigate]);
 
   // Lock document scroll while on the login screen (prevents mobile rubber-band & address-bar scroll)
   useEffect(() => {
@@ -78,7 +76,7 @@ function LoginPage() {
     };
   }, []);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
 
@@ -87,28 +85,28 @@ function LoginPage() {
       return;
     }
 
-    const matchedUser = authenticateDummyUser(employeeId, password);
-    if (!matchedUser) {
-      setError("Invalid Employee ID, Email, or Password");
-      return;
-    }
-    if (matchedUser.error) {
-      setError(matchedUser.error);
-      return;
-    }
-
+    setSubmitting(true);
     try {
-      if (rememberMe) {
-        localStorage.setItem(LAST_ID_KEY, employeeId.trim());
-      } else {
-        localStorage.removeItem(LAST_ID_KEY);
+      const result = await signInWithIdOrEmail(employeeId, password);
+      if (!result.ok) {
+        setError(result.error || "Invalid Employee ID, Email, or Password.");
+        return;
       }
-    } catch {
-      // Ignore storage issues
-    }
 
-    const saved = saveAuthSession(matchedUser);
-    navigate(getRoleDashboardPath(saved.role), { replace: true });
+      try {
+        if (rememberMe) {
+          localStorage.setItem(LAST_ID_KEY, employeeId.trim());
+        } else {
+          localStorage.removeItem(LAST_ID_KEY);
+        }
+      } catch {
+        // Ignore storage issues
+      }
+
+      navigate(getRoleDashboardPath(result.user.role), { replace: true });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -300,14 +298,17 @@ function LoginPage() {
               {/* Sign In */}
               <button
                 type="submit"
-                className="group w-full h-10 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
+                disabled={submitting}
+                className="group w-full h-10 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
               >
-                Sign In
+                {submitting ? "Signing In..." : "Sign In"}
 
-                <ArrowRight
-                  size={17}
-                  className="group-hover:translate-x-1 transition-transform duration-200"
-                />
+                {!submitting && (
+                  <ArrowRight
+                    size={17}
+                    className="group-hover:translate-x-1 transition-transform duration-200"
+                  />
+                )}
 
               </button>
 

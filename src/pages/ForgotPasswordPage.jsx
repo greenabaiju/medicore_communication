@@ -1,25 +1,18 @@
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   Mail,
-  Lock,
-  Eye,
-  EyeOff,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
 } from "lucide-react";
-import { resetDoctorAdminPassword } from "../data/dummyStore";
+import { sendForgotPasswordEmail } from "../firebase/authService";
 
 function ForgotPasswordPage() {
   const [identifier, setIdentifier] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
-
-  const navigate = useNavigate();
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -54,33 +47,27 @@ function ForgotPasswordPage() {
     };
   }, []);
 
-  const handleResetPassword = (e) => {
+  const handleResetPassword = async (e) => {
     e.preventDefault();
     setError("");
     setSuccessMessage("");
 
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (!identifier.trim()) {
+      setError("Please enter your registered email address or Employee ID.");
       return;
     }
 
-    if (newPassword !== confirmPassword) {
-      setError("New password and confirm password do not match.");
-      return;
+    setSending(true);
+    try {
+      const result = await sendForgotPasswordEmail(identifier);
+      if (!result.ok) {
+        setError(result.error || "Unable to send password reset email.");
+        return;
+      }
+      setSuccessMessage(result.message);
+    } finally {
+      setSending(false);
     }
-
-    const result = resetDoctorAdminPassword(identifier, newPassword);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-
-    setSuccessMessage(
-      `Password reset for ${result.account.name} (${result.account.employeeId}). Redirecting to login...`
-    );
-    setTimeout(() => {
-      navigate("/", { replace: true });
-    }, 1200);
   };
 
   return (
@@ -133,11 +120,11 @@ function ForgotPasswordPage() {
               <div className="flex items-center gap-2 mb-3">
                 <span className="w-2 h-2 rounded-full bg-[#00F5D4]" />
                 <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#00F5D4]">
-                  Admin Password Recovery
+                  Password Recovery
                 </p>
               </div>
               <p className="text-xs text-white/70 mt-1">
-                Enter your registered email or Employee ID and set your new password.
+                Enter your registered email or Employee ID and we&apos;ll send a secure Firebase password reset link.
               </p>
             </div>
 
@@ -161,63 +148,7 @@ function ForgotPasswordPage() {
                     onChange={(e) => setIdentifier(e.target.value)}
                     required
                     placeholder="babu.doc@medicore.com or DOC001"
-                    className="w-full h-11 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="newPwd"
-                  className="block text-xs font-medium text-white/90 mb-1.5"
-                >
-                  New Password
-                </label>
-                <div className="relative">
-                  <Lock
-                    size={17}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/55"
-                  />
-                  <input
-                    id="newPwd"
-                    type={showPassword ? "text" : "password"}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                    placeholder="Minimum 6 characters"
-                    className="w-full h-11 pl-10 pr-10 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/60 hover:text-white cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="confirmPwd"
-                  className="block text-xs font-medium text-white/90 mb-1.5"
-                >
-                  Confirm New Password
-                </label>
-                <div className="relative">
-                  <Lock
-                    size={17}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/55"
-                  />
-                  <input
-                    id="confirmPwd"
-                    type={showPassword ? "text" : "password"}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                    placeholder="Re-enter new password"
-                    className="w-full h-11 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
+                    className="w-full h-11 pl-10 pr-4 rounded-lg bg-white/[0.10] border border-white/25 text-white text-base sm:text-sm placeholder:text-white/50 outline-none focus:border-[#00F5D4] focus:bg-white/[0.14] transition-all duration-200"
                   />
                 </div>
               </div>
@@ -225,20 +156,23 @@ function ForgotPasswordPage() {
               {error && <p className="text-xs text-red-300 text-center">{error}</p>}
               {successMessage && (
                 <p className="text-xs text-[#00F5D4] text-center flex items-center justify-center gap-1.5">
-                  <CheckCircle2 size={14} />
-                  {successMessage}
+                  <CheckCircle2 size={14} className="shrink-0" />
+                  <span>{successMessage}</span>
                 </p>
               )}
 
               <button
                 type="submit"
-                className="group w-full h-11 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
+                disabled={sending}
+                className="group w-full h-11 rounded-lg bg-[#159A9A] hover:bg-[#0D8585] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#159A9A]/15 transition-all duration-200 cursor-pointer"
               >
-                Reset Password
-                <ArrowRight
-                  size={17}
-                  className="group-hover:translate-x-1 transition-transform duration-200"
-                />
+                {sending ? "Sending Reset Link..." : "Send Reset Link"}
+                {!sending && (
+                  <ArrowRight
+                    size={17}
+                    className="group-hover:translate-x-1 transition-transform duration-200"
+                  />
+                )}
               </button>
             </form>
 

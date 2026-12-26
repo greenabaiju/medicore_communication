@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -14,11 +14,8 @@ import {
   formatTime12h,
   formatLongDate,
 } from '../utils/formatters';
-import {
-  loadStore,
-  getAvailableSlotsForDoctorDate,
-  STORE_UPDATE_EVENT,
-} from '../data/dummyStore';
+import { getAvailableSlotsForDoctorDate } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
 
 const WEEKDAY_NAMES = [
   'Sunday',
@@ -49,30 +46,28 @@ export function CalendarPage() {
   const navigate = useNavigate();
 
   const todayYmd = getTodayYmd();
-  const [store, setStore] = useState(loadStore);
+  const { doctors: allDoctors, appointments: allAppointments } = useCrm();
+  const store = useMemo(
+    () => ({ doctors: allDoctors || [], appointments: allAppointments || [] }),
+    [allDoctors, allAppointments]
+  );
   const [viewMode, setViewMode] = useState('month');
   const [selectedDate, setSelectedDate] = useState(todayYmd);
   const [cursorYear, setCursorYear] = useState(() => new Date().getFullYear());
   const [cursorMonth, setCursorMonth] = useState(() => new Date().getMonth() + 1);
   const [doctorFilter, setDoctorFilter] = useState('');
 
-  useEffect(() => {
-    const sync = () => setStore(loadStore());
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
-
   const doctors = useMemo(
-    () => (store.doctors || []).filter((d) => d.isActive !== false),
-    [store.doctors]
+    () => (allDoctors || []).filter((d) => d.isActive !== false),
+    [allDoctors]
   );
   const activeDoctorId = doctorFilter;
 
   const scopedAppointments = useMemo(() => {
-    const all = store.appointments || [];
+    const all = allAppointments || [];
     if (!activeDoctorId) return all;
     return all.filter((a) => (a.doctorId?._id || a.doctorId) === activeDoctorId);
-  }, [store.appointments, activeDoctorId]);
+  }, [allAppointments, activeDoctorId]);
 
   const appointmentsByDate = useMemo(() => {
     const map = {};

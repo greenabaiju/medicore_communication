@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MessageSquare,
@@ -7,38 +7,36 @@ import {
   Clock,
   Search,
   CalendarPlus,
+  Reply,
+  Paperclip,
 } from 'lucide-react';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Modal } from '../components/ui/Modal';
+import { WhatsAppChatDrawer } from '../components/whatsapp/WhatsAppChatDrawer';
 import { getInitials, getTodayYmd } from '../utils/formatters';
-import {
-  loadStore,
-  mutateStore,
-  namesMatch,
-  phonesMatch,
-  STORE_UPDATE_EVENT,
-} from '../data/dummyStore';
+import { namesMatch, phonesMatch } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
+import { updateWhatsAppMessageFs } from '../firebase/crmActions';
 
 export function WhatsAppEnquiries() {
   const navigate = useNavigate();
-  const [messages, setMessages] = useState(
-    () => (loadStore().whatsappMessages || []).filter((m) => m.type !== 'Outgoing')
+  const {
+    whatsappMessages,
+    allWhatsappMessages,
+    patients: allPatients,
+    clinicSettings,
+  } = useCrm();
+  const messages = useMemo(
+    () => (whatsappMessages || []).filter((m) => m.type !== 'Outgoing'),
+    [whatsappMessages]
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('All Statuses');
   const [toggleBookingTarget, setToggleBookingTarget] = useState(null);
   const [expandedMsgIds, setExpandedMsgIds] = useState({});
-
-  useEffect(() => {
-    const sync = () =>
-      setMessages(
-        (loadStore().whatsappMessages || []).filter((m) => m.type !== 'Outgoing')
-      );
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
+  const [chatTarget, setChatTarget] = useState(null);
 
   const toggleExpandMessage = (id) => {
     setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -51,28 +49,19 @@ export function WhatsAppEnquiries() {
     setToggleBookingTarget(msg);
   };
 
-  const handleConfirmToggleAppointmentBooked = () => {
+  const handleConfirmToggleAppointmentBooked = async () => {
     if (!toggleBookingTarget) return;
     const msg = toggleBookingTarget;
     const nextValue = !msg.appointmentBooked;
-    mutateStore((store) => ({
-      ...store,
-      whatsappMessages: (store.whatsappMessages || []).map((m) =>
-        m.id === msg.id
-          ? {
-              ...m,
-              appointmentBooked: nextValue,
-              appointmentNumber: nextValue ? m.appointmentNumber || null : null,
-            }
-          : m
-      ),
-    }));
+    await updateWhatsAppMessageFs(msg.id, {
+      appointmentBooked: nextValue,
+      appointmentNumber: nextValue ? msg.appointmentNumber || null : null,
+    });
     setToggleBookingTarget(null);
   };
 
-  const handleBookFromWhatsApp = (msg) => {
-    const store = loadStore();
-    const existingPatient = (store.patients || []).find(
+  const handleBookFromWhatsApp = async (msg) => {
+    const existingPatient = (allPatients || []).find(
       (p) =>
         (msg.patientId && p._id === msg.patientId) ||
         phonesMatch(p.phone, msg.phone) ||
@@ -81,20 +70,12 @@ export function WhatsAppEnquiries() {
 
     if (existingPatient) {
       if (msg.patientId !== existingPatient._id) {
-        mutateStore((current) => ({
-          ...current,
-          whatsappMessages: (current.whatsappMessages || []).map((m) =>
-            m.id === msg.id
-              ? {
-                  ...m,
-                  patientId: existingPatient._id,
-                  patientCode: existingPatient.patientCode,
-                  patientName: existingPatient.name,
-                  phone: existingPatient.phone,
-                }
-              : m
-          ),
-        }));
+        await updateWhatsAppMessageFs(msg.id, {
+          patientId: existingPatient._id,
+          patientCode: existingPatient.patientCode,
+          patientName: existingPatient.name,
+          phone: existingPatient.phone,
+        });
       }
       navigate(
         `/appointments?patientId=${encodeURIComponent(existingPatient._id)}&source=WhatsApp&refId=${encodeURIComponent(msg.id)}`
@@ -278,6 +259,14 @@ export function WhatsAppEnquiries() {
                         >
                           {msg.message}
                         </p>
+                        {msg.mediaId && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#E8F6F5] border border-[#BCE3E1] text-[10.5px] font-semibold text-[#075B5B]">
+                            <Paperclip className="h-3 w-3 text-[#159A9A]" />
+                            {msg.mediaType === 'image'
+                              ? 'Photo attached'
+                              : msg.mediaFilename || 'Attachment'}
+                          </span>
+                        )}
                         {String(msg.message || '').length > 85 && (
                           <span className="text-[11px] font-medium text-[#159A9A] group-hover:underline">
                             {expandedMsgIds[msg.id] ? 'Show less' : 'Read full message'}
@@ -320,6 +309,14 @@ export function WhatsAppEnquiries() {
                             </span>
                           )}
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setChatTarget(msg)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#BCE3E1] bg-[#E8F6F5] hover:bg-[#159A9A] hover:border-[#159A9A] hover:text-white text-[#075B5B] text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <Reply className="h-3.5 w-3.5" />
+                          Chat
+                        </button>
                         {!msg.appointmentBooked && (
                           <button
                             type="button"
@@ -339,6 +336,16 @@ export function WhatsAppEnquiries() {
           </table>
         </div>
       </div>
+
+      {/* 2-Way WhatsApp Slide-Over Chat Drawer */}
+      <WhatsAppChatDrawer
+        open={Boolean(chatTarget)}
+        activeMessage={chatTarget}
+        allMessages={allWhatsappMessages}
+        clinicSettings={clinicSettings}
+        onClose={() => setChatTarget(null)}
+        onBookAppointment={handleBookFromWhatsApp}
+      />
 
       {/* Confirm Manual Appointment Status Change Modal */}
       <Modal

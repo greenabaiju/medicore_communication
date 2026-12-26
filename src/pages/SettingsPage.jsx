@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Building2,
   User,
@@ -10,147 +10,131 @@ import {
   EyeOff,
   X,
 } from 'lucide-react';
-import {
-  getStoredUser,
-  updateStoredUser,
-  formatRoleLabel,
-  USER_UPDATE_EVENT,
-} from '../utils/auth';
-import {
-  mutateStore,
-  resetDoctorAdminPassword,
-  notifyHospitalPrefsUpdated,
-  HOSPITAL_PREFS_KEY,
-  PREFS_UPDATE_EVENT,
-  isValidEmail,
-  isValidPhone,
-} from '../data/dummyStore';
+import { formatRoleLabel } from '../utils/auth';
+import { isValidEmail, isValidPhone } from '../data/dummyStore';
 import { Modal } from '../components/ui/Modal';
-
-const PREFS_KEY = HOSPITAL_PREFS_KEY;
+import { useCrm } from '../firebase/useCrm';
+import {
+  callManageStaffApi,
+  updateClinicSettingsFs,
+} from '../firebase/crmActions';
+import { changeOwnPassword } from '../firebase/authService';
 
 const DEFAULT_CLINIC_NAME = "Dr. Babu's Chest & Skin — Allergy Specialty Clinic";
 
-function loadHospitalPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.hospitalName === 'MediCore General Hospital') {
-        const migrated = { ...parsed, hospitalName: DEFAULT_CLINIC_NAME };
-        localStorage.setItem(PREFS_KEY, JSON.stringify(migrated));
-        return migrated;
-      }
-      return parsed;
-    }
-  } catch {
-    // Fallback to defaults
-  }
-  return {
-    hospitalName: DEFAULT_CLINIC_NAME,
-    receptionNumber: '+91 98470 10100',
-    frontDeskEmail: 'frontdesk@drbabuclinic.in',
-    outpatientHours: '08:30 AM – 06:30 PM (Mon – Sat)',
-  };
-}
-
 export function SettingsPage() {
-  const user = getStoredUser();
+  const { user, clinicSettings } = useCrm();
   const role = user?.role || 'receptionist';
   const isAdminPanel = role === 'admin' || role === 'doctor';
 
-  const [prefs, setPrefs] = useState(loadHospitalPrefs);
+  const livePrefs = useMemo(
+    () => ({
+      hospitalName:
+        clinicSettings?.hospitalName &&
+        clinicSettings.hospitalName !== 'MediCore General Hospital'
+          ? clinicSettings.hospitalName
+          : DEFAULT_CLINIC_NAME,
+      receptionNumber:
+        clinicSettings?.receptionNumber ||
+        clinicSettings?.contactPhone ||
+        '+91 98470 20301',
+      frontDeskEmail:
+        clinicSettings?.frontDeskEmail ||
+        clinicSettings?.contactEmail ||
+        'babu.doc@medicore.com',
+      outpatientHours:
+        clinicSettings?.outpatientHours ||
+        clinicSettings?.workingHours ||
+        '09:00 AM – 05:00 PM (Mon – Sat)',
+    }),
+    [clinicSettings]
+  );
+
+  const liveProfile = useMemo(
+    () => ({
+      name: user?.name || '',
+      email: user?.email || '',
+      phone: user?.phone || '',
+      department: user?.department || user?.shift || '',
+    }),
+    [user]
+  );
+
+  const [prefsDraft, setPrefsDraft] = useState(livePrefs);
   const [isEditingHospital, setIsEditingHospital] = useState(false);
+  const [savingHospital, setSavingHospital] = useState(false);
   const [hospitalMessage, setHospitalMessage] = useState('');
   const [hospitalError, setHospitalError] = useState('');
-  const [profile, setProfile] = useState({
-    name: user?.name || '',
-    email: user?.email || '',
-    phone: user?.phone || '',
-    department: user?.department || user?.shift || '',
-  });
+
+  const [profileDraft, setProfileDraft] = useState(liveProfile);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [profileMessage, setProfileMessage] = useState('');
   const [profileError, setProfileError] = useState('');
 
-  // Forgot Password (Admin / Doctor Panel) Modal state
+  // Reset Password Modal state (Firebase Auth reauth + updatePassword)
   const [forgotOpen, setForgotOpen] = useState(false);
-  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [currentPwd, setCurrentPwd] = useState('');
   const [forgotNewPwd, setForgotNewPwd] = useState('');
   const [forgotConfirmPwd, setForgotConfirmPwd] = useState('');
   const [showForgotPwd, setShowForgotPwd] = useState(false);
   const [forgotError, setForgotError] = useState('');
+  const [updatingPwd, setUpdatingPwd] = useState(false);
 
-  // Live sync hospital preferences & signed-in profile across tabs
-  useEffect(() => {
-    const syncPrefs = () => {
-      if (!isEditingHospital) {
-        setPrefs(loadHospitalPrefs());
-      }
-    };
-    const syncUser = () => {
-      if (!isEditingProfile) {
-        const latest = getStoredUser();
-        if (latest) {
-          setProfile({
-            name: latest.name || '',
-            email: latest.email || '',
-            phone: latest.phone || '',
-            department: latest.department || latest.shift || '',
-          });
-        }
-      }
-    };
-    window.addEventListener(PREFS_UPDATE_EVENT, syncPrefs);
-    window.addEventListener(USER_UPDATE_EVENT, syncUser);
-    return () => {
-      window.removeEventListener(PREFS_UPDATE_EVENT, syncPrefs);
-      window.removeEventListener(USER_UPDATE_EVENT, syncUser);
-    };
-  }, [isEditingHospital, isEditingProfile]);
+  const prefs = isEditingHospital ? prefsDraft : livePrefs;
+  const profile = isEditingProfile ? profileDraft : liveProfile;
 
-  const handleSaveHospitalInfo = () => {
+  const handleSaveHospitalInfo = async () => {
     setHospitalError('');
     setHospitalMessage('');
-    if (!prefs.hospitalName.trim()) {
+    if (!prefsDraft.hospitalName.trim()) {
       setHospitalError('Hospital name cannot be empty.');
       return;
     }
-    if (prefs.receptionNumber.trim() && !isValidPhone(prefs.receptionNumber)) {
+    if (prefsDraft.receptionNumber.trim() && !isValidPhone(prefsDraft.receptionNumber)) {
       setHospitalError('Please enter a valid main reception phone number (7–15 digits).');
       return;
     }
-    if (prefs.frontDeskEmail.trim() && !isValidEmail(prefs.frontDeskEmail)) {
+    if (prefsDraft.frontDeskEmail.trim() && !isValidEmail(prefsDraft.frontDeskEmail)) {
       setHospitalError('Please enter a valid front desk email address.');
       return;
     }
-    const nextPrefs = {
-      hospitalName: prefs.hospitalName.trim(),
-      receptionNumber: prefs.receptionNumber.trim(),
-      frontDeskEmail: prefs.frontDeskEmail.trim(),
-      outpatientHours: prefs.outpatientHours.trim(),
-    };
-    localStorage.setItem(PREFS_KEY, JSON.stringify(nextPrefs));
-    notifyHospitalPrefsUpdated();
-    setPrefs(nextPrefs);
-    setIsEditingHospital(false);
-    setHospitalMessage('Hospital information updated.');
+
+    setSavingHospital(true);
+    try {
+      const nextPrefs = {
+        hospitalName: prefsDraft.hospitalName.trim(),
+        receptionNumber: prefsDraft.receptionNumber.trim(),
+        contactPhone: prefsDraft.receptionNumber.trim(),
+        frontDeskEmail: prefsDraft.frontDeskEmail.trim(),
+        contactEmail: prefsDraft.frontDeskEmail.trim(),
+        outpatientHours: prefsDraft.outpatientHours.trim(),
+        workingHours: prefsDraft.outpatientHours.trim(),
+      };
+      await updateClinicSettingsFs(nextPrefs);
+      setIsEditingHospital(false);
+      setHospitalMessage('Hospital information saved to Firebase and synced across all devices.');
+    } catch (err) {
+      setHospitalError(err?.message || 'Failed to save hospital information.');
+    } finally {
+      setSavingHospital(false);
+    }
   };
 
   const handleCancelHospitalEdit = () => {
-    setPrefs(loadHospitalPrefs());
+    setPrefsDraft(livePrefs);
     setHospitalError('');
     setHospitalMessage('');
     setIsEditingHospital(false);
   };
 
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     setProfileError('');
     setProfileMessage('');
-    const trimmedName = profile.name.trim();
-    const trimmedEmail = profile.email.trim();
-    const trimmedPhone = profile.phone.trim();
-    const trimmedDept = profile.department.trim();
+    const trimmedName = profileDraft.name.trim();
+    const trimmedEmail = profileDraft.email.trim().toLowerCase();
+    const trimmedPhone = profileDraft.phone.trim();
+    const trimmedDept = profileDraft.department.trim();
 
     if (!trimmedName) {
       setProfileError('Full name cannot be empty.');
@@ -165,108 +149,36 @@ export function SettingsPage() {
       return;
     }
 
-    const updatedUser = {
-      name: trimmedName,
-      email: trimmedEmail || user?.email || '',
-      phone: trimmedPhone,
-      department: trimmedDept,
-      ...(role === 'receptionist' ? { shift: trimmedDept } : {}),
-    };
-    updateStoredUser(updatedUser);
-
-    if ((role === 'doctor' || role === 'admin') && user?.id) {
-      mutateStore((current) => ({
-        ...current,
-        doctors: (current.doctors || []).map((d) =>
-          d._id === user.id
-            ? {
-                ...d,
-                name: trimmedName,
-                email: updatedUser.email,
-                phone: trimmedPhone || d.phone,
-                department: trimmedDept || d.department,
-              }
-            : d
-        ),
-        staffAccounts: (current.staffAccounts || []).map((acc) =>
-          acc.id === user.id
-            ? {
-                ...acc,
-                name: trimmedName,
-                email: updatedUser.email,
-                phone: trimmedPhone || acc.phone,
-                department: trimmedDept || acc.department,
-              }
-            : acc
-        ),
-        appointments: (current.appointments || []).map((a) =>
-          (a.doctorId?._id || a.doctorId) === user.id && typeof a.doctorId === 'object'
-            ? {
-                ...a,
-                doctorId: {
-                  ...a.doctorId,
-                  name: trimmedName,
-                  email: updatedUser.email,
-                  phone: trimmedPhone || a.doctorId.phone,
-                  department: trimmedDept || a.doctorId.department,
-                },
-              }
-            : a
-        ),
-      }));
-    } else if (role === 'receptionist' && user?.id) {
-      mutateStore((current) => ({
-        ...current,
-        receptionists: (current.receptionists || []).map((r) =>
-          r._id === user.id
-            ? {
-                ...r,
-                name: trimmedName,
-                email: updatedUser.email,
-                phone: trimmedPhone || r.phone,
-                shift: trimmedDept || r.shift,
-              }
-            : r
-        ),
-        staffAccounts: (current.staffAccounts || []).map((acc) =>
-          acc.id === user.id
-            ? {
-                ...acc,
-                name: trimmedName,
-                email: updatedUser.email,
-                phone: trimmedPhone || acc.phone,
-                shift: trimmedDept || acc.shift,
-              }
-            : acc
-        ),
-      }));
+    setSavingProfile(true);
+    try {
+      const result = await callManageStaffApi('update', {
+        uid: user?.uid || user?.id,
+        name: trimmedName,
+        email: trimmedEmail || user?.email || '',
+        phone: trimmedPhone,
+        department: trimmedDept,
+        ...(role === 'receptionist' ? { shift: trimmedDept } : {}),
+      });
+      if (!result.ok) {
+        setProfileError(result.error || 'Could not update profile details.');
+        return;
+      }
+      setIsEditingProfile(false);
+      setProfileMessage(`${formatRoleLabel(role)} account details updated in Firebase.`);
+    } finally {
+      setSavingProfile(false);
     }
-
-    setProfile({
-      name: trimmedName,
-      email: updatedUser.email,
-      phone: trimmedPhone,
-      department: trimmedDept,
-    });
-    setIsEditingProfile(false);
-    setProfileMessage(`${formatRoleLabel(role)} account details updated.`);
   };
 
   const handleCancelProfileEdit = () => {
-    const latestUser = getStoredUser();
-    setProfile({
-      name: latestUser?.name || '',
-      email: latestUser?.email || '',
-      phone: latestUser?.phone || '',
-      department: latestUser?.department || latestUser?.shift || '',
-    });
+    setProfileDraft(liveProfile);
     setProfileError('');
     setProfileMessage('');
     setIsEditingProfile(false);
   };
 
   const openForgotPasswordModal = () => {
-    setForgotIdentifier(profile.email || user?.email || user?.employeeId || '');
+    setCurrentPwd('');
     setForgotNewPwd('');
     setForgotConfirmPwd('');
     setShowForgotPwd(false);
@@ -274,10 +186,14 @@ export function SettingsPage() {
     setForgotOpen(true);
   };
 
-  const handleResetForgotPassword = (e) => {
+  const handleResetForgotPassword = async (e) => {
     e.preventDefault();
     setForgotError('');
 
+    if (!currentPwd) {
+      setForgotError('Please enter your current password.');
+      return;
+    }
     if (forgotNewPwd.length < 6) {
       setForgotError('New password must be at least 6 characters.');
       return;
@@ -287,17 +203,22 @@ export function SettingsPage() {
       return;
     }
 
-    const result = resetDoctorAdminPassword(forgotIdentifier, forgotNewPwd);
-    if (!result.ok) {
-      setForgotError(result.error);
-      return;
-    }
+    setUpdatingPwd(true);
+    try {
+      const result = await changeOwnPassword(currentPwd, forgotNewPwd);
+      if (!result.ok) {
+        setForgotError(result.error || 'Could not update password.');
+        return;
+      }
 
-    setForgotOpen(false);
-    setProfileError('');
-    setProfileMessage(
-      `Password reset successfully for ${result.account.name} (${result.account.employeeId}). Use your new password the next time you sign in.`
-    );
+      setForgotOpen(false);
+      setProfileError('');
+      setProfileMessage(
+        'Password updated in Firebase Auth. Use your new password the next time you sign in.'
+      );
+    } finally {
+      setUpdatingPwd(false);
+    }
   };
 
   return (
@@ -328,6 +249,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => {
+                  setPrefsDraft(livePrefs);
                   setHospitalError('');
                   setHospitalMessage('');
                   setIsEditingHospital(true);
@@ -348,11 +270,12 @@ export function SettingsPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={savingHospital}
                   onClick={handleSaveHospitalInfo}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-xs font-medium transition-colors cursor-pointer"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Save
+                  {savingHospital ? 'Saving...' : 'Save'}
                 </button>
               </div>
             )}
@@ -367,7 +290,9 @@ export function SettingsPage() {
                 type="text"
                 disabled={!isEditingHospital}
                 value={prefs.hospitalName}
-                onChange={(e) => setPrefs({ ...prefs, hospitalName: e.target.value })}
+                onChange={(e) =>
+                  setPrefsDraft({ ...prefsDraft, hospitalName: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -379,7 +304,9 @@ export function SettingsPage() {
                 type="text"
                 disabled={!isEditingHospital}
                 value={prefs.receptionNumber}
-                onChange={(e) => setPrefs({ ...prefs, receptionNumber: e.target.value })}
+                onChange={(e) =>
+                  setPrefsDraft({ ...prefsDraft, receptionNumber: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -391,7 +318,9 @@ export function SettingsPage() {
                 type="email"
                 disabled={!isEditingHospital}
                 value={prefs.frontDeskEmail}
-                onChange={(e) => setPrefs({ ...prefs, frontDeskEmail: e.target.value })}
+                onChange={(e) =>
+                  setPrefsDraft({ ...prefsDraft, frontDeskEmail: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -405,7 +334,9 @@ export function SettingsPage() {
                   type="text"
                   disabled={!isEditingHospital}
                   value={prefs.outpatientHours}
-                  onChange={(e) => setPrefs({ ...prefs, outpatientHours: e.target.value })}
+                  onChange={(e) =>
+                    setPrefsDraft({ ...prefsDraft, outpatientHours: e.target.value })
+                  }
                   className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
                 />
               </div>
@@ -472,6 +403,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setProfileDraft(liveProfile);
                     setProfileError('');
                     setProfileMessage('');
                     setIsEditingProfile(true);
@@ -493,11 +425,12 @@ export function SettingsPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={savingProfile}
                   onClick={handleSaveProfile}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-xs font-medium transition-colors cursor-pointer"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Save
+                  {savingProfile ? 'Saving...' : 'Save'}
                 </button>
               </div>
             )}
@@ -512,7 +445,9 @@ export function SettingsPage() {
                 type="text"
                 value={profile.name}
                 disabled={!isEditingProfile}
-                onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                onChange={(e) =>
+                  setProfileDraft({ ...profileDraft, name: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -524,7 +459,9 @@ export function SettingsPage() {
                 type="email"
                 value={profile.email}
                 disabled={!isEditingProfile}
-                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                onChange={(e) =>
+                  setProfileDraft({ ...profileDraft, email: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -536,7 +473,9 @@ export function SettingsPage() {
                 type="text"
                 value={profile.phone}
                 disabled={!isEditingProfile}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                onChange={(e) =>
+                  setProfileDraft({ ...profileDraft, phone: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -548,7 +487,9 @@ export function SettingsPage() {
                 type="text"
                 value={profile.department}
                 disabled={!isEditingProfile}
-                onChange={(e) => setProfile({ ...profile, department: e.target.value })}
+                onChange={(e) =>
+                  setProfileDraft({ ...profileDraft, department: e.target.value })
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] disabled:bg-[#F1FAF9] disabled:opacity-75 disabled:cursor-not-allowed"
               />
             </div>
@@ -588,19 +529,19 @@ export function SettingsPage() {
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
         title="Reset Password"
-        subtitle="Enter your registered email or Employee ID and set a new login password."
+        subtitle="Verify your current password and set a new Firebase login password."
       >
         <form onSubmit={handleResetForgotPassword} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-[#62777D] mb-1.5">
-              Registered Email or Employee ID *
+              Current Password *
             </label>
             <input
-              type="text"
+              type={showForgotPwd ? 'text' : 'password'}
               required
-              value={forgotIdentifier}
-              onChange={(e) => setForgotIdentifier(e.target.value)}
-              placeholder="babu.doc@medicore.com or DOC001"
+              value={currentPwd}
+              onChange={(e) => setCurrentPwd(e.target.value)}
+              placeholder="Enter current password"
               className="w-full px-3.5 py-2.5 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
             />
           </div>
@@ -663,9 +604,10 @@ export function SettingsPage() {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-semibold transition-colors cursor-pointer"
+              disabled={updatingPwd}
+              className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
             >
-              Reset Password
+              {updatingPwd ? 'Updating...' : 'Reset Password'}
             </button>
           </div>
         </form>

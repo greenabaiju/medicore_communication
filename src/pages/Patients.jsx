@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -17,26 +17,24 @@ import {
 } from 'lucide-react';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Modal } from '../components/ui/Modal';
-import { getStoredUser } from '../utils/auth';
 import {
   formatDateYmd,
   formatTime12h,
   getInitials,
 } from '../utils/formatters';
 import {
-  loadStore,
-  mutateStore,
-  addNotificationToStore,
-  updatePatientAcrossStore,
-  generateNextPatientCode,
   getPatientVisitSummary,
   isSlotInPast,
-  namesMatch,
   phonesMatch,
   isValidPhone,
   isValidEmail,
-  STORE_UPDATE_EVENT,
 } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
+import {
+  archivePatientFs,
+  createPatientFs,
+  updatePatientAcrossFirestore,
+} from '../firebase/crmActions';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
@@ -53,7 +51,13 @@ const EMPTY_PATIENT = {
 };
 
 export function Patients() {
-  const user = getStoredUser();
+  const {
+    user,
+    patients: allPatients,
+    calls: allCalls,
+    whatsappMessages: allWhatsappMessages,
+    appointments: allAppointments,
+  } = useCrm();
   const canEdit =
     user?.role === 'admin' ||
     user?.role === 'doctor' ||
@@ -77,20 +81,26 @@ export function Patients() {
     }
   };
 
-  const [store, setStore] = useState(loadStore);
-  const [selectedPatientId, setSelectedPatientId] = useState(
-    () => (loadStore().patients || [])[0]?._id || null
-  );
+  const [selectedPatientId, setSelectedPatientId] = useState(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  const openProfileModal = (patient) => {
+    if (!patient) return;
+    setSelectedPatientId(patient._id);
+    setProfileModalOpen(true);
+  };
 
   // Add / Edit Patient Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formState, setFormState] = useState(EMPTY_PATIENT);
   const [modalError, setModalError] = useState('');
+  const [savingPatient, setSavingPatient] = useState(false);
 
   // Delete Patient Modal & Banner
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState('');
+  const [deletingPatient, setDeletingPatient] = useState(false);
   const [actionBanner, setActionBanner] = useState('');
 
   // Show-all history toggles per section
@@ -105,16 +115,10 @@ export function Patients() {
     setShowAllApts(false);
   }
 
-  useEffect(() => {
-    const sync = () => setStore(loadStore());
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
-
   const patients = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
-    const list = store.patients || [];
+    const list = allPatients || [];
     if (!q) return list;
     return list.filter((p) => {
       const hay = [p.name, p.patientCode, p.phone, p.email]
@@ -127,16 +131,16 @@ export function Patients() {
       }
       return false;
     });
-  }, [store.patients, searchTerm]);
+  }, [allPatients, searchTerm]);
 
   const visitSummaryByPatientId = useMemo(() => {
     const map = {};
-    const allApts = store.appointments || [];
-    (store.patients || []).forEach((p) => {
+    const allApts = allAppointments || [];
+    (allPatients || []).forEach((p) => {
       map[p._id] = getPatientVisitSummary(p, allApts);
     });
     return map;
-  }, [store.patients, store.appointments]);
+  }, [allPatients, allAppointments]);
 
   const selectedPatient = useMemo(
     () => patients.find((p) => p._id === selectedPatientId) || patients[0] || null,
@@ -145,29 +149,29 @@ export function Patients() {
 
   const selectedPatientVisitSummary = selectedPatient
     ? visitSummaryByPatientId[selectedPatient._id] ||
-      getPatientVisitSummary(selectedPatient, store.appointments || [])
+      getPatientVisitSummary(selectedPatient, allAppointments || [])
     : null;
 
   const callHistory = useMemo(() => {
     if (!selectedPatient) return [];
-    return (store.calls || []).filter((c) => {
+    return (allCalls || []).filter((c) => {
       if ((c.patientId?._id || c.patientId) === selectedPatient._id) return true;
       return phonesMatch(selectedPatient.phone, c.callerPhone);
     });
-  }, [selectedPatient, store.calls]);
+  }, [selectedPatient, allCalls]);
 
   const waHistory = useMemo(() => {
     if (!selectedPatient) return [];
-    return (store.whatsappMessages || []).filter((m) => {
+    return (allWhatsappMessages || []).filter((m) => {
       if (m.type === 'Outgoing') return false;
       if (m.patientId === selectedPatient._id) return true;
       return phonesMatch(selectedPatient.phone, m.phone);
     });
-  }, [selectedPatient, store.whatsappMessages]);
+  }, [selectedPatient, allWhatsappMessages]);
 
   const appointmentHistory = useMemo(() => {
     if (!selectedPatient) return [];
-    return (store.appointments || [])
+    return (allAppointments || [])
       .filter((a) => {
         if ((a.patientId?._id || a.patientId) === selectedPatient._id) return true;
         return phonesMatch(selectedPatient.phone, a.patientId?.phone);
@@ -180,7 +184,7 @@ export function Patients() {
           `${a.appointmentDate || ''} ${a.timeSlot || ''}`
         );
       });
-  }, [selectedPatient, store.appointments]);
+  }, [selectedPatient, allAppointments]);
 
   const openAddModal = (prefillQuery = '') => {
     setEditingId(null);
@@ -213,57 +217,32 @@ export function Patients() {
     setModalOpen(true);
   };
 
-  const handleConfirmDeletePatient = () => {
-    if (!deleteTarget) return;
-    const latestStore = loadStore();
-    const activeApts = (latestStore.appointments || []).filter(
-      (a) =>
-        ((a.patientId?._id || a.patientId) === deleteTarget._id ||
-          phonesMatch(a.patientId?.phone, deleteTarget.phone)) &&
-        (a.status === 'Pending' || a.status === 'Confirmed')
-    );
-    if (activeApts.length > 0) {
-      setDeleteError(
-        `Cannot delete ${deleteTarget.name} because they have ${activeApts.length} active upcoming ${activeApts.length === 1 ? 'appointment' : 'appointments'}. Cancel or complete those first.`
-      );
-      return;
-    }
-
-    const removedId = deleteTarget._id;
-    const removedName = deleteTarget.name;
-    const removedPhone = deleteTarget.phone;
-    mutateStore((current) => ({
-      ...current,
-      patients: (current.patients || []).filter((p) => p._id !== removedId),
-      calls: (current.calls || []).map((c) =>
-        (c.patientId?._id || c.patientId) === removedId ||
-        (removedPhone && phonesMatch(c.callerPhone, removedPhone))
-          ? { ...c, patientId: null, _patientArchived: true }
-          : c
-      ),
-      whatsappMessages: (current.whatsappMessages || []).map((m) =>
-        m.patientId === removedId ||
-        (removedPhone && phonesMatch(m.phone, removedPhone))
-          ? { ...m, patientId: null, patientCode: null, _patientArchived: true }
-          : m
-      ),
-      appointments: (current.appointments || []).map((a) =>
-        (a.patientId?._id || a.patientId) === removedId &&
-        typeof a.patientId === 'object'
-          ? { ...a, patientId: { ...a.patientId, _archived: true } }
-          : a
-      ),
-    }));
-    setDeleteTarget(null);
+  const handleConfirmDeletePatient = async () => {
+    if (!deleteTarget || deletingPatient) return;
     setDeleteError('');
-    if (selectedPatientId === removedId) {
-      setSelectedPatientId(null);
+    setDeletingPatient(true);
+    try {
+      const removedId = deleteTarget._id;
+      const removedName = deleteTarget.name;
+      const res = await archivePatientFs(removedId, allAppointments || []);
+      if (!res.ok) {
+        setDeleteError(res.error || 'Could not remove patient record.');
+        return;
+      }
+      setDeleteTarget(null);
+      setDeleteError('');
+      if (selectedPatientId === removedId) {
+        setSelectedPatientId(null);
+      }
+      setActionBanner(`Removed patient record for ${removedName}.`);
+    } finally {
+      setDeletingPatient(false);
     }
-    setActionBanner(`Removed patient record for ${removedName}.`);
   };
 
-  const handleSubmitPatient = (e) => {
+  const handleSubmitPatient = async (e) => {
     e.preventDefault();
+    if (savingPatient) return;
     setModalError('');
     if (!formState.name.trim() || !formState.phone.trim()) {
       setModalError('Full name and mobile number are required.');
@@ -281,68 +260,36 @@ export function Patients() {
       return;
     }
 
-    const normalizedName = formState.name.trim().replace(/\s+/g, ' ');
-    const duplicateName = (store.patients || []).find(
-      (p) => p._id !== editingId && namesMatch(p.name, normalizedName)
-    );
-    if (duplicateName) {
-      setModalError(
-        `A patient with this name already exists (${duplicateName.name} • ${duplicateName.patientCode}).`
-      );
-      return;
-    }
-
-    const duplicate = (store.patients || []).find(
-      (p) =>
-        p._id !== editingId &&
-        (phonesMatch(p.phone, normalizedPhone) || p.phone === normalizedPhone)
-    );
-    if (duplicate) {
-      setModalError(
-        `A patient with this mobile number already exists (${duplicate.name} • ${duplicate.patientCode}).`
-      );
-      return;
-    }
-
-    if (editingId) {
-      const result = updatePatientAcrossStore(editingId, formState);
-      if (!result.ok) {
-        setModalError(result.error);
-        return;
+    setSavingPatient(true);
+    try {
+      if (editingId) {
+        const result = await updatePatientAcrossFirestore(
+          editingId,
+          formState,
+          allPatients || []
+        );
+        if (!result.ok) {
+          setModalError(result.error);
+          return;
+        }
+        setActionBanner(
+          `Updated patient details for ${result.patient.name} across all records.`
+        );
+      } else {
+        const result = await createPatientFs(formState, allPatients || []);
+        if (!result.ok) {
+          setModalError(result.error);
+          return;
+        }
+        setSelectedPatientId(result.patient._id);
+        setActionBanner(
+          `Registered ${result.patient.name} (${result.patient.patientCode}).`
+        );
       }
-      setActionBanner(
-        `Updated patient details for ${result.patient.name} across all records.`
-      );
-    } else {
-      const created = {
-        _id: `pat-${Date.now()}`,
-        patientCode: generateNextPatientCode(store.patients || []),
-        name: formState.name.trim(),
-        phone: normalizedPhone,
-        email: formState.email.trim(),
-        age: formState.age !== '' ? Number(formState.age) : null,
-        gender: formState.gender,
-        bloodGroup: formState.bloodGroup.trim(),
-        address: formState.address.trim(),
-        source: formState.source || 'Walk-in',
-        notes: formState.notes.trim(),
-        createdAt: new Date().toISOString(),
-      };
-      mutateStore((current) => {
-        const next = {
-          ...current,
-          patients: [created, ...(current.patients || [])],
-        };
-        return addNotificationToStore(next, {
-          type: 'NEW_PATIENT',
-          title: 'New Patient Registered',
-          message: `${created.name} (${created.phone}) added to patient directory.`,
-        });
-      });
-      setSelectedPatientId(created._id);
+      setModalOpen(false);
+    } finally {
+      setSavingPatient(false);
     }
-
-    setModalOpen(false);
   };
 
   return (
@@ -355,7 +302,7 @@ export function Patients() {
               Patient Management
             </h1>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DDF3F2] border border-[#BCE3E1] text-xs font-semibold text-[#075B5B] tabular-nums">
-              {(store.patients || []).length} Registered
+              {(allPatients || []).length} Registered
             </span>
           </div>
           <p className="text-sm text-[#62777D] mt-0.5">
@@ -445,7 +392,7 @@ export function Patients() {
                   const isSelected = selectedPatient?._id === patient._id;
                   const visitInfo =
                     visitSummaryByPatientId[patient._id] ||
-                    getPatientVisitSummary(patient, store.appointments || []);
+                    getPatientVisitSummary(patient, allAppointments || []);
                   const metaBits = [
                     patient.age !== null && patient.age !== '' && patient.age !== undefined
                       ? `${patient.age} yrs`
@@ -456,9 +403,11 @@ export function Patients() {
                   return (
                     <tr
                       key={patient._id}
-                      onClick={() => setSelectedPatientId(patient._id)}
+                      onClick={() => openProfileModal(patient)}
                       className={`cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#E8F6F5]/75' : 'hover:bg-[#F1FAF9]'
+                        isSelected && profileModalOpen
+                          ? 'bg-[#E8F6F5]/75'
+                          : 'hover:bg-[#F1FAF9]'
                       }`}
                     >
                       <td className="py-3 px-3">
@@ -534,7 +483,7 @@ export function Patients() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedPatientId(patient._id);
+                              openProfileModal(patient);
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] hover:text-[#075B5B] text-xs font-medium text-[#17343D] transition-colors cursor-pointer"
                           >
@@ -552,110 +501,181 @@ export function Patients() {
         </div>
       </div>
 
-      {/* Patient Profile & History Preview Card */}
-      {selectedPatient && (
-        <section className="hospital-card p-6 space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#DCEDEC]">
-            <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 rounded-2xl bg-[#075B5B] text-white font-bold text-base flex items-center justify-center shrink-0">
-                {getInitials(selectedPatient.name)}
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-base font-bold text-[#17343D]">
-                    Patient Profile — {selectedPatient.name}
-                  </h2>
-                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B]">
-                    {selectedPatient.patientCode || 'PT-NEW'}
-                  </span>
-                  {selectedPatientVisitSummary?.isReturning ? (
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#E5F5EE] border border-[#C2E6D6] text-[#116445]">
-                      Returning Patient • {selectedPatientVisitSummary.completedCount}{' '}
-                      {selectedPatientVisitSummary.completedCount === 1 ? 'visit' : 'visits'}
-                      {selectedPatientVisitSummary.lastCompletedVisit
-                        ? ` (Last: ${selectedPatientVisitSummary.lastCompletedVisit.appointmentDate})`
-                        : ''}
-                    </span>
-                  ) : (
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#F1FAF9] border border-[#DCEDEC] text-[#62777D]">
-                      First-Time Visitor
-                    </span>
-                  )}
-                  {canEdit && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(selectedPatient)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DCEDEC] text-xs font-medium text-[#075B5B] hover:bg-[#E8F6F5] cursor-pointer"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteError('');
-                          setDeleteTarget(selectedPatient);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#F6C8C8] bg-[#FDECEC] hover:bg-[#FADADA] text-xs font-medium text-[#A83838] cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Delete
-                      </button>
-                    </>
-                  )}
+      {/* Patient Profile & Details Modal */}
+      <Modal
+        open={Boolean(profileModalOpen && selectedPatient)}
+        onClose={() => setProfileModalOpen(false)}
+        title={selectedPatient ? `Patient Profile — ${selectedPatient.name}` : 'Patient Profile'}
+        subtitle={
+          selectedPatient
+            ? `${selectedPatient.patientCode || 'PT-NEW'} • Registered on ${formatDateYmd(selectedPatient.createdAt)}`
+            : ''
+        }
+        maxWidth="max-w-4xl"
+      >
+        {selectedPatient && (
+          <div className="space-y-5">
+            {/* Header Bar with Avatar, Visit Badge & Quick Actions */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#DCEDEC]">
+              <div className="flex items-center gap-3.5">
+                <div className="h-12 w-12 rounded-2xl bg-[#075B5B] text-white font-bold text-base flex items-center justify-center shrink-0">
+                  {getInitials(selectedPatient.name)}
                 </div>
-                <p className="text-xs text-[#62777D] mt-0.5">
-                  {[
-                    selectedPatient.age !== null &&
-                    selectedPatient.age !== '' &&
-                    selectedPatient.age !== undefined
-                      ? `${selectedPatient.age} yrs`
-                      : null,
-                    selectedPatient.gender || null,
-                    selectedPatient.bloodGroup
-                      ? `Blood Group ${selectedPatient.bloodGroup}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' • ') || 'Registered Patient'}
-                </p>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-bold text-[#17343D]">
+                      {selectedPatient.name}
+                    </h3>
+                    <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#DDF3F2] text-[#075B5B]">
+                      {selectedPatient.patientCode || 'PT-NEW'}
+                    </span>
+                    {selectedPatientVisitSummary?.isReturning ? (
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#E5F5EE] border border-[#C2E6D6] text-[#116445]">
+                        Returning Patient • {selectedPatientVisitSummary.completedCount}{' '}
+                        {selectedPatientVisitSummary.completedCount === 1 ? 'visit' : 'visits'}
+                        {selectedPatientVisitSummary.lastCompletedVisit
+                          ? ` (Last: ${selectedPatientVisitSummary.lastCompletedVisit.appointmentDate})`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#F1FAF9] border border-[#DCEDEC] text-[#62777D]">
+                        First-Time Visitor
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#62777D] mt-0.5">
+                    {[
+                      selectedPatient.age !== null &&
+                      selectedPatient.age !== '' &&
+                      selectedPatient.age !== undefined
+                        ? `${selectedPatient.age} yrs`
+                        : null,
+                      selectedPatient.gender || null,
+                      selectedPatient.bloodGroup
+                        ? `Blood Group ${selectedPatient.bloodGroup}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ') || 'Registered Patient'}
+                  </p>
+                </div>
               </div>
+
+              {canEdit && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileModalOpen(false);
+                      openEditModal(selectedPatient);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#BCE3E1] bg-[#E8F6F5] hover:bg-[#159A9A] hover:border-[#159A9A] hover:text-white text-xs font-semibold text-[#075B5B] transition-colors cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileModalOpen(false);
+                      setDeleteError('');
+                      setDeleteTarget(selectedPatient);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#F6C8C8] bg-[#FDECEC] hover:bg-[#FADADA] text-xs font-semibold text-[#A83838] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs min-w-0">
-              <span className="flex items-center gap-1.5 text-[#17343D] tabular-nums min-w-0">
-                <Phone className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-                <span className="truncate">{selectedPatient.phone}</span>
-              </span>
-              <span className="flex items-center gap-1.5 text-[#17343D] min-w-0">
-                <Mail className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-                <span className="truncate">
-                  {selectedPatient.email || 'No email on file'}
-                </span>
-              </span>
-              <span className="flex items-center gap-1.5 text-[#17343D] min-w-0 sm:col-span-2">
-                <MapPin className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
-                <span className="truncate">
-                  {selectedPatient.address || 'No address recorded'}
-                </span>
-              </span>
-            </div>
-          </div>
+            {/* Structured Patient Details Grid */}
+            <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/70 p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#075B5B] mb-3">
+                Patient Details
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Mobile Number</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5 tabular-nums flex items-center gap-1.5">
+                    <Phone className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                    <span className="truncate">{selectedPatient.phone || '—'}</span>
+                  </p>
+                </div>
 
-          {selectedPatient.notes && (
-            <div className="rounded-xl bg-[#F1FAF9] border border-[#DCEDEC] px-4 py-3 flex items-start gap-2.5 text-xs">
-              <FileText className="h-4 w-4 text-[#159A9A] shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="font-semibold text-[#075B5B]">Patient Notes</p>
-                <p className="text-[#17343D] mt-0.5 leading-relaxed">
-                  {selectedPatient.notes}
-                </p>
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Email Address</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5 flex items-center gap-1.5 min-w-0">
+                    <Mail className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                    <span className="truncate">
+                      {selectedPatient.email || 'Not provided'}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Age &amp; Gender</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5">
+                    {[
+                      selectedPatient.age !== null &&
+                      selectedPatient.age !== '' &&
+                      selectedPatient.age !== undefined
+                        ? `${selectedPatient.age} yrs`
+                        : null,
+                      selectedPatient.gender || null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ') || 'Not specified'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Blood Group</p>
+                  <p className="font-semibold text-[#075B5B] mt-0.5">
+                    {selectedPatient.bloodGroup || 'Not recorded'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Registration Source</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5">
+                    {selectedPatient.source || 'Manual'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5">
+                  <p className="text-[10.5px] text-[#62777D]">Registered Date</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5 tabular-nums">
+                    {formatDateYmd(selectedPatient.createdAt)}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-white border border-[#DCEDEC] px-3 py-2.5 sm:col-span-2">
+                  <p className="text-[10.5px] text-[#62777D]">Address</p>
+                  <p className="font-semibold text-[#17343D] mt-0.5 flex items-center gap-1.5 min-w-0">
+                    <MapPin className="h-3.5 w-3.5 text-[#159A9A] shrink-0" />
+                    <span className="truncate">
+                      {selectedPatient.address || 'No address recorded'}
+                    </span>
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {selectedPatient.notes && (
+                <div className="mt-3 rounded-lg bg-white border border-[#DCEDEC] px-3.5 py-2.5 flex items-start gap-2.5 text-xs">
+                  <FileText className="h-4 w-4 text-[#159A9A] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-semibold text-[#075B5B]">Clinical Notes</p>
+                    <p className="text-[#17343D] mt-0.5 leading-relaxed">
+                      {selectedPatient.notes}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Call History */}
             <div className="rounded-xl border border-[#DCEDEC] bg-[#F1FAF9]/50 p-4 space-y-3">
               <div className="flex items-center justify-between">
@@ -885,15 +905,26 @@ export function Patients() {
               )}
             </div>
           </div>
-        </section>
-      )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-medium transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Add / Edit Patient Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingId ? 'Edit Patient Details' : 'Register New Patient'}
-        subtitle="Patient records are stored locally in frontend state."
+        subtitle="Patient records sync in real time across all clinic devices."
       >
         <form onSubmit={handleSubmitPatient} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1035,9 +1066,14 @@ export function Patients() {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] text-white text-sm font-medium transition-colors cursor-pointer"
+              disabled={savingPatient}
+              className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
             >
-              {editingId ? 'Update Patient' : 'Register Patient'}
+              {savingPatient
+                ? 'Saving...'
+                : editingId
+                  ? 'Update Patient'
+                  : 'Register Patient'}
             </button>
           </div>
         </form>
@@ -1080,10 +1116,11 @@ export function Patients() {
               </button>
               <button
                 type="button"
+                disabled={deletingPatient}
                 onClick={handleConfirmDeletePatient}
-                className="px-4 py-2 rounded-xl bg-[#D95C5C] hover:bg-[#B84545] text-white text-sm font-medium transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#D95C5C] hover:bg-[#B84545] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
               >
-                Yes, Delete Patient
+                {deletingPatient ? 'Deleting...' : 'Yes, Delete Patient'}
               </button>
             </div>
           </div>

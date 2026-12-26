@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -14,44 +14,38 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
-import {
-  getStoredUser,
-  getRoleDashboardPath,
-  clearAuthSession,
-} from '../../utils/auth';
-import { loadStore, STORE_UPDATE_EVENT } from '../../data/dummyStore';
-
-function readSidebarBadges() {
-  const store = loadStore();
-  return {
-    unbookedCalls: (store.calls || []).filter((c) => !c.appointmentGiven).length,
-    unreadWhatsApp: (store.whatsappMessages || []).filter(
-      (m) => m.type !== 'Outgoing' && !m.appointmentBooked
-    ).length,
-  };
-}
+import { getRoleDashboardPath, clearAuthSession } from '../../utils/auth';
+import { useCrm } from '../../firebase/useCrm';
+import { signOutFirebase } from '../../firebase/authService';
 
 export function Sidebar() {
   const navigate = useNavigate();
-  const user = getStoredUser();
+  const { user, calls, whatsappMessages } = useCrm();
   const dashboardPath = getRoleDashboardPath(user?.role);
 
-  const [badges, setBadges] = useState(readSidebarBadges);
-
-  useEffect(() => {
-    const handleSync = () => setBadges(readSidebarBadges());
-    window.addEventListener(STORE_UPDATE_EVENT, handleSync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, handleSync);
-  }, []);
+  const badges = useMemo(
+    () => ({
+      unbookedCalls: (calls || []).filter((c) => !c.appointmentGiven).length,
+      unreadWhatsApp: (whatsappMessages || []).filter(
+        (m) => m.type !== 'Outgoing' && !m.appointmentBooked
+      ).length,
+    }),
+    [calls, whatsappMessages]
+  );
 
   const closeMobileDrawer = () => {
     const toggle = document.getElementById('sidebar-toggle');
     if (toggle) toggle.checked = false;
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     closeMobileDrawer();
     clearAuthSession();
+    try {
+      await signOutFirebase();
+    } catch {
+      // Ignore sign-out errors
+    }
     navigate('/', { replace: true });
   };
 

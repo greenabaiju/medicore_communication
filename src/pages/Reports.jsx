@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   CalendarCheck2,
   CheckCircle2,
@@ -19,7 +19,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
-import { loadStore, STORE_UPDATE_EVENT } from '../data/dummyStore';
+import { useCrm } from '../firebase/useCrm';
 import { formatDateYmd, formatTime12h, getTodayYmd } from '../utils/formatters';
 
 function getStartYmdForRange(rangeKey) {
@@ -41,21 +41,6 @@ function getRangeLabel(rangeKey) {
   return 'All Dates';
 }
 
-function getHospitalName() {
-  try {
-    const raw = localStorage.getItem('medicore_hospital_prefs_v2');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.hospitalName && parsed.hospitalName !== 'MediCore General Hospital') {
-        return parsed.hospitalName;
-      }
-    }
-  } catch {
-    // Fallback to default
-  }
-  return "Dr. Babu's Chest & Skin — Allergy Specialty Clinic";
-}
-
 const REPORT_TABS = [
   { id: 'appointments', label: 'Appointments', icon: CalendarCheck2 },
   { id: 'calls', label: 'Calls', icon: PhoneCall },
@@ -63,16 +48,19 @@ const REPORT_TABS = [
 ];
 
 export function Reports() {
-  const [store, setStore] = useState(loadStore);
+  const { appointments, calls, whatsappMessages, clinicSettings } = useCrm();
   const [reportTab, setReportTab] = useState('appointments');
   const [dateRange, setDateRange] = useState('all');
   const [exportMessage, setExportMessage] = useState(null);
 
-  useEffect(() => {
-    const sync = () => setStore(loadStore());
-    window.addEventListener(STORE_UPDATE_EVENT, sync);
-    return () => window.removeEventListener(STORE_UPDATE_EVENT, sync);
-  }, []);
+  const hospitalName =
+    clinicSettings?.hospitalName &&
+    clinicSettings.hospitalName !== 'MediCore General Hospital'
+      ? clinicSettings.subtitle &&
+        !clinicSettings.hospitalName.includes(clinicSettings.subtitle)
+        ? `${clinicSettings.hospitalName} — ${clinicSettings.subtitle}`
+        : clinicSettings.hospitalName
+      : "Dr. Babu's Chest & Skin — Allergy Specialty Clinic";
 
   const todayYmd = getTodayYmd();
 
@@ -86,21 +74,21 @@ export function Reports() {
   }, [dateRange, todayYmd]);
 
   const filteredAppointments = useMemo(
-    () => (store.appointments || []).filter((a) => inRange(a.appointmentDate || '')),
-    [store.appointments, inRange]
+    () => (appointments || []).filter((a) => inRange(a.appointmentDate || '')),
+    [appointments, inRange]
   );
 
   const filteredCalls = useMemo(
-    () => (store.calls || []).filter((c) => inRange(formatDateYmd(c.callDateTime))),
-    [store.calls, inRange]
+    () => (calls || []).filter((c) => inRange(formatDateYmd(c.callDateTime))),
+    [calls, inRange]
   );
 
   const filteredWhatsApp = useMemo(
     () =>
-      (store.whatsappMessages || []).filter(
+      (whatsappMessages || []).filter(
         (m) => m.type !== 'Outgoing' && inRange(m.date || '')
       ),
-    [store.whatsappMessages, inRange]
+    [whatsappMessages, inRange]
   );
 
   // Summary counts for the active tab
@@ -227,7 +215,6 @@ export function Reports() {
       return;
     }
 
-    const hospitalName = getHospitalName();
     const generatedAt = `${todayYmd} ${formatTime12h(new Date().toISOString())}`;
     const aoa = [
       [`${hospitalName} — ${title}`],
@@ -267,7 +254,6 @@ export function Reports() {
       return;
     }
 
-    const hospitalName = getHospitalName();
     const generatedAt = `${todayYmd} at ${formatTime12h(new Date().toISOString())}`;
     const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
