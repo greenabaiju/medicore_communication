@@ -1,13 +1,4 @@
 import crypto from 'node:crypto';
-import {
-  findActivePatientByPhone,
-  formatPhoneDisplay,
-  getAdminDb,
-  last10Digits,
-  normalizePhoneDigits,
-  readRawBody,
-  sendJson,
-} from './_firebaseAdmin.js';
 
 function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
   if (!appSecret) return true;
@@ -22,6 +13,12 @@ function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
   const providedBuf = Buffer.from(signatureHeader, 'utf8');
   if (expectedBuf.length !== providedBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+function sendJsonQuick(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
 }
 
 function extractMessageText(msg) {
@@ -109,26 +106,40 @@ function formatDateAndTimeIST(unixSeconds) {
 }
 
 export default async function handler(req, res) {
-  // 1. Meta Webhook Verification Handshake
+  // 1. Meta Webhook Verification Handshake (zero external dependencies)
   if (req.method === 'GET') {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const mode = url.searchParams.get('hub.mode');
     const token = url.searchParams.get('hub.verify_token');
     const challenge = url.searchParams.get('hub.challenge');
 
-    const expectedToken = process.env.META_VERIFY_TOKEN;
+    const expectedToken = String(process.env.META_VERIFY_TOKEN || '').trim();
     if (mode === 'subscribe' && expectedToken && token === expectedToken) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.end(challenge || '');
       return;
     }
-    return sendJson(res, 403, { ok: false, error: 'Webhook verification failed.' });
+    return sendJsonQuick(res, 403, {
+      ok: false,
+      error: 'Webhook verification failed.',
+    });
   }
 
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+    return sendJsonQuick(res, 405, { ok: false, error: 'Method not allowed.' });
   }
+
+  // Lazy-load Firebase Admin helper only for POST webhook payloads
+  const {
+    findActivePatientByPhone,
+    formatPhoneDisplay,
+    getAdminDb,
+    last10Digits,
+    normalizePhoneDigits,
+    readRawBody,
+    sendJson,
+  } = await import('./_firebaseAdmin.js');
 
   let rawBody;
   try {
@@ -137,7 +148,7 @@ export default async function handler(req, res) {
     return sendJson(res, 400, { ok: false, error: 'Failed to read request body.' });
   }
 
-  const appSecret = process.env.META_APP_SECRET || '';
+  const appSecret = String(process.env.META_APP_SECRET || '').trim();
   const sigHeader = req.headers?.['x-hub-signature-256'] || '';
   if (appSecret && !verifyMetaSignature(rawBody, sigHeader, appSecret)) {
     return sendJson(res, 401, { ok: false, error: 'Invalid Meta signature.' });
