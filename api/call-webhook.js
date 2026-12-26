@@ -3,7 +3,7 @@ import {
   applyCors,
   findActivePatientByPhone,
   formatPhoneDisplay,
-  getAdminServices,
+  getAdminDb,
   last10Digits,
   normalizePhoneDigits,
   readRequestJson,
@@ -89,7 +89,7 @@ export default async function handler(req, res) {
   const dedupId = `call_${phoneLast10}_${callType.toLowerCase()}_${minuteBucket}`;
 
   try {
-    const { db } = getAdminServices();
+    const db = getAdminDb();
     const docRef = db.collection('calls').doc(dedupId);
     const existingSnap = await docRef.get();
     if (existingSnap.exists) {

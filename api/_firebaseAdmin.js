@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 function loadServiceAccountFromEnv() {
@@ -51,11 +50,21 @@ function loadServiceAccountFromEnv() {
   );
 }
 
-export function getAdminServices() {
+function ensureAdminApp() {
   if (getApps().length === 0) {
     const credential = cert(loadServiceAccountFromEnv());
     initializeApp({ credential });
   }
+}
+
+export function getAdminDb() {
+  ensureAdminApp();
+  return getFirestore();
+}
+
+export async function getAdminServices() {
+  ensureAdminApp();
+  const { getAuth } = await import('firebase-admin/auth');
   return {
     auth: getAuth(),
     db: getFirestore(),
@@ -124,7 +133,7 @@ export async function verifyActiveStaff(req) {
     throw err;
   }
 
-  const { auth, db } = getAdminServices();
+  const { auth, db } = await getAdminServices();
   let decoded;
   try {
     decoded = await auth.verifyIdToken(match[1].trim(), true);

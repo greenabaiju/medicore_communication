@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import {
   findActivePatientByPhone,
   formatPhoneDisplay,
-  getAdminServices,
+  getAdminDb,
   last10Digits,
   normalizePhoneDigits,
   readRawBody,
@@ -150,7 +150,7 @@ export default async function handler(req, res) {
     return sendJson(res, 400, { ok: false, error: 'Invalid JSON payload.' });
   }
 
-  const { db } = getAdminServices();
+  const db = getAdminDb();
   let savedCount = 0;
   let statusUpdatedCount = 0;
 
