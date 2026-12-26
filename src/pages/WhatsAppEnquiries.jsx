@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MessageSquare,
@@ -17,7 +17,10 @@ import { WhatsAppChatDrawer } from '../components/whatsapp/WhatsAppChatDrawer';
 import { getInitials, getTodayYmd } from '../utils/formatters';
 import { namesMatch, phonesMatch } from '../data/dummyStore';
 import { useCrm } from '../firebase/useCrm';
-import { updateWhatsAppMessageFs } from '../firebase/crmActions';
+import {
+  sendWhatsAppApi,
+  updateWhatsAppMessageFs,
+} from '../firebase/crmActions';
 
 export function WhatsAppEnquiries() {
   const navigate = useNavigate();
@@ -37,6 +40,31 @@ export function WhatsAppEnquiries() {
   const [toggleBookingTarget, setToggleBookingTarget] = useState(null);
   const [expandedMsgIds, setExpandedMsgIds] = useState({});
   const [chatTarget, setChatTarget] = useState(null);
+
+  // Live sync for Twilio Sandbox / Trial (auto-stops if Meta provider is active)
+  useEffect(() => {
+    let active = true;
+    let timerId = null;
+
+    const runSync = async () => {
+      try {
+        const res = await sendWhatsAppApi({ action: 'sync-twilio' });
+        if (!active) return;
+        if (res?.skipped) return;
+      } catch {
+        // Ignore transient network errors
+      }
+      if (active) {
+        timerId = setTimeout(runSync, 5000);
+      }
+    };
+
+    runSync();
+    return () => {
+      active = false;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, []);
 
   const toggleExpandMessage = (id) => {
     setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));

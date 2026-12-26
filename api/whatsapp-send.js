@@ -1,8 +1,10 @@
 import {
   applyCors,
+  findActivePatientByPhone,
   formatE164Digits,
   formatPhoneDisplay,
   last10Digits,
+  normalizePhoneDigits,
   readRequestJson,
   sendJson,
   verifyActiveStaff,
@@ -209,6 +211,132 @@ async function saveOutgoingRecord(db, {
   return record;
 }
 
+function formatDateToIST(dateInput) {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const valid = Number.isFinite(d.getTime()) ? d : new Date();
+  const date = valid
+    .toLocaleString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+    .slice(0, 10);
+  const time = valid.toLocaleTimeString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return { date, time, receivedAt: valid.toISOString() };
+}
+
+function mapTwilioStatus(raw = '') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'read') return 'read';
+  if (s === 'delivered') return 'delivered';
+  if (s === 'failed' || s === 'undelivered') return 'failed';
+  if (s === 'sent' || s === 'queued' || s === 'sending') return 'sent';
+  return '';
+}
+
+async function syncTwilioMessagesToFirestore(db) {
+  const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+  if (!accountSid || !authToken) {
+    return { synced: 0, statusesUpdated: 0 };
+  }
+
+  const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json?PageSize=25`;
+  const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+  const resp = await fetch(endpoint, {
+    method: 'GET',
+    headers: { Authorization: `Basic ${authHeader}` },
+  });
+  if (!resp.ok) {
+    const errData = await resp.json().catch(() => ({}));
+    throw new Error(errData?.message || `Twilio sync error (${resp.status}).`);
+  }
+  const data = await resp.json().catch(() => ({}));
+  const list = Array.isArray(data?.messages) ? data.messages : [];
+
+  let synced = 0;
+  let statusesUpdated = 0;
+
+  for (const m of list) {
+    const sid = String(m.sid || '').trim();
+    if (!sid) continue;
+    const fromStr = String(m.from || '');
+    const toStr = String(m.to || '');
+    const isWhatsApp =
+      fromStr.toLowerCase().startsWith('whatsapp:') ||
+      toStr.toLowerCase().startsWith('whatsapp:');
+    if (!isWhatsApp) continue;
+
+    const docId = sid.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const docRef = db.collection('whatsappMessages').doc(docId);
+
+    // Inbound message from patient phone -> CRM
+    if (m.direction === 'inbound') {
+      const bodyText = String(m.body || '').trim();
+      // Skip sandbox activation commands like "join twilio-trial"
+      if (/^join\s+\S+/i.test(bodyText)) continue;
+
+      const existing = await docRef.get();
+      if (existing.exists) continue;
+
+      const rawFrom = fromStr.replace(/^whatsapp:/i, '').trim();
+      const fromDigits = normalizePhoneDigits(rawFrom);
+      if (!fromDigits) continue;
+
+      const matchedPatient = await findActivePatientByPhone(db, fromDigits);
+      const { date, time, receivedAt } = formatDateToIST(
+        m.date_sent || m.date_created
+      );
+
+      await docRef.set({
+        id: docId,
+        metaMessageId: sid,
+        provider: 'twilio',
+        patientId: matchedPatient ? matchedPatient._id : null,
+        patientCode: matchedPatient ? matchedPatient.patientCode || '' : '',
+        patientName: matchedPatient?.name || formatPhoneDisplay(fromDigits),
+        phone: matchedPatient?.phone || formatPhoneDisplay(fromDigits),
+        phoneLast10: last10Digits(fromDigits),
+        message: bodyText || '[WhatsApp message received]',
+        type: 'Incoming',
+        date,
+        time,
+        receivedAt,
+        status: 'Received',
+        appointmentBooked: false,
+        appointmentNumber: null,
+        source: 'Twilio WhatsApp',
+      });
+      synced += 1;
+      continue;
+    }
+
+    // Outbound message status sync (sent / delivered / read / failed)
+    const mapped = mapTwilioStatus(m.status);
+    if (mapped) {
+      const existing = await docRef.get();
+      if (existing.exists && existing.data()?.deliveryStatus !== mapped) {
+        await docRef.set(
+          {
+            deliveryStatus: mapped,
+            deliveryUpdatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        statusesUpdated += 1;
+      }
+    }
+  }
+
+  return { synced, statusesUpdated };
+}
+
 export default async function handler(req, res) {
   if (applyCors(req, res, 'POST, OPTIONS')) return;
 
@@ -238,6 +366,25 @@ export default async function handler(req, res) {
   const isDoctorOrAdmin = staff.role === 'doctor' || staff.role === 'admin';
 
   try {
+    // 0. Sync incoming WhatsApp messages & delivery ticks from Twilio (for Trial/Sandbox without webhook)
+    if (action === 'sync-twilio') {
+      if (getActiveProvider() !== 'twilio') {
+        return sendJson(res, 200, {
+          ok: true,
+          skipped: true,
+          provider: 'meta',
+          synced: 0,
+        });
+      }
+      const result = await syncTwilioMessagesToFirestore(db);
+      return sendJson(res, 200, {
+        ok: true,
+        skipped: false,
+        provider: 'twilio',
+        ...result,
+      });
+    }
+
     // 1. Safe environment status check (Doctor/Admin only)
     if (action === 'status') {
       if (!isDoctorOrAdmin) {
