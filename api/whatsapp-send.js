@@ -84,6 +84,62 @@ function formatTwilioAddress(raw = '') {
   return digits ? `whatsapp:+${digits}` : '';
 }
 
+async function fetchOrCreateTwilioTextContentSid(authHeader) {
+  // 1. Check if we already created our session text template on this Twilio account
+  const listResp = await fetch('https://content.twilio.com/v1/Content?PageSize=25', {
+    method: 'GET',
+    headers: { Authorization: `Basic ${authHeader}` },
+  });
+  const listData = listResp.ok ? await listResp.json().catch(() => ({})) : {};
+  const existingContents = Array.isArray(listData?.contents) ? listData.contents : [];
+
+  const reusable = existingContents.find(
+    (c) => c?.friendly_name === 'crm_freeform_reply' && c?.sid
+  );
+  if (reusable?.sid) {
+    return { sid: reusable.sid, existingContents };
+  }
+
+  // 2. Create a lightweight twilio/text template for 24h session replies
+  const createResp = await fetch('https://content.twilio.com/v1/Content', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${authHeader}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      friendly_name: 'crm_freeform_reply',
+      language: 'en',
+      variables: { 1: 'Hello from Dr. Babu Clinic' },
+      types: {
+        'twilio/text': {
+          body: '{{1}}',
+        },
+      },
+    }),
+  });
+  const created = await createResp.json().catch(() => ({}));
+  if (createResp.ok && created?.sid) {
+    return { sid: created.sid, existingContents };
+  }
+
+  return { sid: '', existingContents };
+}
+
+async function sendTwilioForm(endpoint, authHeader, paramsObj) {
+  const form = new URLSearchParams(paramsObj);
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${authHeader}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: form.toString(),
+  });
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
 async function postToTwilioWhatsApp({ toDigits, bodyText }) {
   const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
   const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
@@ -100,35 +156,98 @@ async function postToTwilioWhatsApp({ toDigits, bodyText }) {
 
   const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
   const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
-  const form = new URLSearchParams({
+  const toAddr = `whatsapp:+${toDigits}`;
+
+  // 1. Try direct Body send first (standard for upgraded/sandbox accounts)
+  const direct = await sendTwilioForm(endpoint, authHeader, {
     From: fromAddr,
-    To: `whatsapp:+${toDigits}`,
+    To: toAddr,
     Body: bodyText,
   });
 
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${authHeader}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: form.toString(),
-  });
-
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const err = new Error(
-      data?.message || `Twilio WhatsApp API error (${resp.status}).`
-    );
-    err.status = resp.status >= 400 && resp.status < 500 ? resp.status : 502;
-    err.code = data?.code ? `TWILIO_${data.code}` : 'TWILIO_API_ERROR';
-    throw err;
+  if (direct.ok) {
+    return {
+      metaMessageId: direct.data?.sid || `tw_${Date.now()}`,
+      raw: direct.data,
+    };
   }
 
-  return {
-    metaMessageId: data?.sid || `tw_${Date.now()}`,
-    raw: data,
-  };
+  // 2. Twilio Free Trial accounts require ContentSid (HX...) instead of raw Body
+  const msgLower = String(direct.data?.message || '').toLowerCase();
+  const needsContentSid =
+    msgLower.includes('contentsid') ||
+    direct.data?.code === 21654 ||
+    direct.data?.code === 92005 ||
+    direct.data?.code === 63016;
+
+  if (needsContentSid) {
+    const cleanSingleLine = String(bodyText || '')
+      .replace(/\s*\r?\n+\s*/g, ' | ')
+      .trim()
+      .slice(0, 900);
+
+    const explicitSid = String(process.env.TWILIO_CONTENT_SID || '').trim();
+    const { sid: autoSid, existingContents } = explicitSid
+      ? { sid: explicitSid, existingContents: [] }
+      : await fetchOrCreateTwilioTextContentSid(authHeader);
+
+    let lastFallbackErr = '';
+    if (autoSid) {
+      const contentAttempt = await sendTwilioForm(endpoint, authHeader, {
+        From: fromAddr,
+        To: toAddr,
+        ContentSid: autoSid,
+        ContentVariables: JSON.stringify({ 1: cleanSingleLine }),
+      });
+      if (contentAttempt.ok) {
+        return {
+          metaMessageId: contentAttempt.data?.sid || `tw_${Date.now()}`,
+          raw: contentAttempt.data,
+        };
+      }
+      lastFallbackErr = contentAttempt.data?.message || '';
+    }
+
+    // 3. Fallback to any pre-approved Content Template already on the Twilio trial account
+    for (const tpl of existingContents) {
+      if (!tpl?.sid || tpl.sid === autoSid) continue;
+      const varKeys = Object.keys(tpl.variables || {});
+      const payload = {
+        From: fromAddr,
+        To: toAddr,
+        ContentSid: tpl.sid,
+      };
+      if (varKeys.length > 0) {
+        const mappedVars = {};
+        varKeys.forEach((k, idx) => {
+          mappedVars[k] = idx === 0 ? cleanSingleLine : String(tpl.variables[k] || 'Confirmed');
+        });
+        payload.ContentVariables = JSON.stringify(mappedVars);
+      }
+      const fallbackAttempt = await sendTwilioForm(endpoint, authHeader, payload);
+      if (fallbackAttempt.ok) {
+        return {
+          metaMessageId: fallbackAttempt.data?.sid || `tw_${Date.now()}`,
+          raw: fallbackAttempt.data,
+        };
+      }
+      lastFallbackErr = fallbackAttempt.data?.message || lastFallbackErr;
+    }
+
+    if (lastFallbackErr) {
+      const err = new Error(lastFallbackErr);
+      err.status = 400;
+      err.code = 'TWILIO_CONTENT_ERROR';
+      throw err;
+    }
+  }
+
+  const err = new Error(
+    direct.data?.message || `Twilio WhatsApp API error (${direct.status}).`
+  );
+  err.status = direct.status >= 400 && direct.status < 500 ? direct.status : 502;
+  err.code = direct.data?.code ? `TWILIO_${direct.data.code}` : 'TWILIO_API_ERROR';
+  throw err;
 }
 
 async function postToMetaGraph(payload) {
