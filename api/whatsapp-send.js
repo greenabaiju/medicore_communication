@@ -60,6 +60,75 @@ async function isWithin24hWindow(db, phoneLast10) {
   return latestIncomingMs > 0 && Date.now() - latestIncomingMs < WINDOW_MS_24H;
 }
 
+function getActiveProvider() {
+  const explicit = String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase();
+  if (explicit === 'meta') return 'meta';
+  if (explicit === 'twilio') return 'twilio';
+  if (
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    process.env.TWILIO_WHATSAPP_FROM
+  ) {
+    return 'twilio';
+  }
+  return 'meta';
+}
+
+function formatTwilioAddress(raw = '') {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  if (/^whatsapp:/i.test(cleaned)) return cleaned;
+  const digits = formatE164Digits(cleaned);
+  return digits ? `whatsapp:+${digits}` : '';
+}
+
+async function postToTwilioWhatsApp({ toDigits, bodyText }) {
+  const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const fromAddr = formatTwilioAddress(process.env.TWILIO_WHATSAPP_FROM || '');
+
+  if (!accountSid || !authToken || !fromAddr) {
+    const err = new Error(
+      'Twilio WhatsApp is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_WHATSAPP_FROM in Vercel Environment Variables.'
+    );
+    err.status = 503;
+    err.code = 'TWILIO_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
+  const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+  const form = new URLSearchParams({
+    From: fromAddr,
+    To: `whatsapp:+${toDigits}`,
+    Body: bodyText,
+  });
+
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${authHeader}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: form.toString(),
+  });
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(
+      data?.message || `Twilio WhatsApp API error (${resp.status}).`
+    );
+    err.status = resp.status >= 400 && resp.status < 500 ? resp.status : 502;
+    err.code = data?.code ? `TWILIO_${data.code}` : 'TWILIO_API_ERROR';
+    throw err;
+  }
+
+  return {
+    metaMessageId: data?.sid || `tw_${Date.now()}`,
+    raw: data,
+  };
+}
+
 async function postToMetaGraph(payload) {
   const token = process.env.META_ACCESS_TOKEN || '';
   const phoneNumberId = process.env.META_PHONE_NUMBER_ID || '';
@@ -177,9 +246,16 @@ export default async function handler(req, res) {
           error: 'Only Doctor / Admin can inspect WhatsApp API status.',
         });
       }
+      const provider = getActiveProvider();
       return sendJson(res, 200, {
         ok: true,
         status: {
+          provider,
+          hasTwilioConfig: Boolean(
+            process.env.TWILIO_ACCOUNT_SID &&
+              process.env.TWILIO_AUTH_TOKEN &&
+              process.env.TWILIO_WHATSAPP_FROM
+          ),
           hasVerifyToken: Boolean(process.env.META_VERIFY_TOKEN),
           hasAppSecret: Boolean(process.env.META_APP_SECRET),
           hasAccessToken: Boolean(process.env.META_ACCESS_TOKEN),
@@ -206,6 +282,22 @@ export default async function handler(req, res) {
           error: 'Please enter a valid phone number (with country code or 10-digit mobile).',
         });
       }
+      const provider = getActiveProvider();
+      if (provider === 'twilio') {
+        const textSummary =
+          "Test message from Dr. Babu's Chest & Skin Clinic CRM: Your WhatsApp connection is live!";
+        const twRes = await postToTwilioWhatsApp({
+          toDigits,
+          bodyText: textSummary,
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          metaMessageId: twRes.metaMessageId,
+          mode: 'twilio-sandbox',
+          message: `Test WhatsApp message sent to +${toDigits} via Twilio.`,
+        });
+      }
+
       const p10 = last10Digits(toDigits);
       const open24h = await isWithin24hWindow(db, p10);
       let metaRes;
@@ -260,20 +352,24 @@ export default async function handler(req, res) {
           ok: false,
           code: 'WINDOW_CLOSED',
           error:
-            'The 24-hour free reply window has expired for this patient. Meta only allows free-form replies within 24 hours of the patient’s last message (or use an approved Utility Template from Appointments).',
+            'The 24-hour free reply window has expired for this patient. WhatsApp only allows free-form replies within 24 hours of the patient’s last message (or use an approved Utility Template from Appointments).',
         });
       }
 
-      const metaRes = await postToMetaGraph({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: toDigits,
-        type: 'text',
-        text: { preview_url: false, body: text },
-      });
+      const provider = getActiveProvider();
+      const sendRes =
+        provider === 'twilio'
+          ? await postToTwilioWhatsApp({ toDigits, bodyText: text })
+          : await postToMetaGraph({
+              messaging_product: 'whatsapp',
+              recipient_type: 'individual',
+              to: toDigits,
+              type: 'text',
+              text: { preview_url: false, body: text },
+            });
 
       const record = await saveOutgoingRecord(db, {
-        metaMessageId: metaRes.metaMessageId,
+        metaMessageId: sendRes.metaMessageId,
         phone: body.phone || `+${toDigits}`,
         phoneLast10: p10,
         patientId: body.patientId || null,
@@ -281,7 +377,7 @@ export default async function handler(req, res) {
         patientName: body.patientName || '',
         message: text,
         sentBy: staff.name || staff.employeeId,
-        deliveryMode: 'free-24h',
+        deliveryMode: provider === 'twilio' ? 'twilio-24h' : 'free-24h',
         appointmentNumber: body.appointmentNumber || null,
       });
 
@@ -323,8 +419,15 @@ export default async function handler(req, res) {
 
       let metaRes;
       let deliveryMode;
+      const provider = getActiveProvider();
 
-      if (open24h) {
+      if (provider === 'twilio') {
+        deliveryMode = 'twilio-24h';
+        metaRes = await postToTwilioWhatsApp({
+          toDigits,
+          bodyText: formattedBody,
+        });
+      } else if (open24h) {
         deliveryMode = 'free-24h';
         metaRes = await postToMetaGraph({
           messaging_product: 'whatsapp',
@@ -403,9 +506,11 @@ export default async function handler(req, res) {
         deliveryMode,
         record,
         message:
-          deliveryMode === 'free-24h'
-            ? `WhatsApp ${isReschedule ? 'reschedule' : 'booking'} confirmation sent to ${patientName} (Free 24h window).`
-            : `WhatsApp ${isReschedule ? 'reschedule' : 'booking'} confirmation sent to ${patientName} (Meta Utility Template).`,
+          deliveryMode === 'twilio-24h'
+            ? `WhatsApp ${isReschedule ? 'reschedule' : 'booking'} confirmation sent to ${patientName} (Twilio WhatsApp).`
+            : deliveryMode === 'free-24h'
+              ? `WhatsApp ${isReschedule ? 'reschedule' : 'booking'} confirmation sent to ${patientName} (Free 24h window).`
+              : `WhatsApp ${isReschedule ? 'reschedule' : 'booking'} confirmation sent to ${patientName} (Meta Utility Template).`,
       });
     }
 

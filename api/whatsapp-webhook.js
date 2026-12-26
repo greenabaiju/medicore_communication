@@ -105,6 +105,57 @@ function formatDateAndTimeIST(unixSeconds) {
   };
 }
 
+function sendTwimlOk(res) {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+  res.end('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+}
+
+function parseFormBody(req, rawBodyBuffer) {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  const text =
+    typeof req.body === 'string'
+      ? req.body
+      : rawBodyBuffer
+        ? rawBodyBuffer.toString('utf8')
+        : '';
+  const params = new URLSearchParams(text);
+  const out = {};
+  for (const [k, v] of params.entries()) {
+    out[k] = v;
+  }
+  return out;
+}
+
+function mapTwilioStatus(raw = '') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'read') return 'read';
+  if (s === 'delivered') return 'delivered';
+  if (s === 'failed' || s === 'undelivered') return 'failed';
+  if (s === 'sent' || s === 'queued' || s === 'sending') return 'sent';
+  return '';
+}
+
+function extractTwilioMediaMeta(form, docId) {
+  const numMedia = Number(form.NumMedia || 0);
+  if (!Number.isFinite(numMedia) || numMedia <= 0 || !form.MediaUrl0) {
+    return {};
+  }
+  const mime = String(form.MediaContentType0 || 'application/octet-stream');
+  const isImage = mime.startsWith('image/');
+  const isAudio = mime.startsWith('audio/');
+  const isVideo = mime.startsWith('video/');
+  return {
+    mediaId: `twilio_${docId}`,
+    mediaUrl: String(form.MediaUrl0),
+    mediaType: isImage ? 'image' : isAudio ? 'audio' : isVideo ? 'video' : 'document',
+    mediaMimeType: mime,
+    mediaFilename: isImage ? '' : `attachment.${mime.split('/')[1] || 'file'}`,
+  };
+}
+
 export default async function handler(req, res) {
   // 1. Meta Webhook Verification Handshake (zero external dependencies)
   if (req.method === 'GET') {
@@ -141,6 +192,119 @@ export default async function handler(req, res) {
     sendJson,
   } = await import('./_firebaseAdmin.js');
 
+  const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+  const isTwilioRequest =
+    contentType.includes('application/x-www-form-urlencoded') ||
+    Boolean(req.headers?.['x-twilio-signature']);
+
+  // 2. Twilio WhatsApp Webhook (Sandbox / Production)
+  if (isTwilioRequest) {
+    let rawBody = Buffer.alloc(0);
+    if (!req.body || typeof req.body !== 'object') {
+      try {
+        rawBody = await readRawBody(req);
+      } catch {
+        return sendJson(res, 400, { ok: false, error: 'Failed to read Twilio body.' });
+      }
+    }
+
+    const form = parseFormBody(req, rawBody);
+    const expectedAccountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+    if (
+      expectedAccountSid &&
+      form.AccountSid &&
+      String(form.AccountSid).trim() !== expectedAccountSid
+    ) {
+      return sendJson(res, 401, { ok: false, error: 'Invalid Twilio AccountSid.' });
+    }
+
+    const db = getAdminDb();
+    try {
+      const sid = String(form.MessageSid || form.SmsMessageSid || '').trim();
+      const rawFrom = String(form.From || '').replace(/^whatsapp:/i, '').trim();
+      const bodyText = String(form.Body || '').trim();
+      const rawStatus = String(form.MessageStatus || form.SmsStatus || '')
+        .trim()
+        .toLowerCase();
+      const statusOnly =
+        Boolean(rawStatus) &&
+        rawStatus !== 'received' &&
+        !bodyText &&
+        Number(form.NumMedia || 0) === 0;
+
+      // Delivery status callback
+      if (statusOnly && sid) {
+        const nextState = mapTwilioStatus(form.MessageStatus || form.SmsStatus);
+        const docId = sid.replace(/[^a-zA-Z0-9_-]/g, '_');
+        if (nextState) {
+          const docRef = db.collection('whatsappMessages').doc(docId);
+          const snap = await docRef.get();
+          if (snap.exists) {
+            await docRef.set(
+              {
+                deliveryStatus: nextState,
+                deliveryUpdatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+          }
+        }
+        return sendTwimlOk(res);
+      }
+
+      const fromDigits = normalizePhoneDigits(rawFrom);
+      if (sid && fromDigits) {
+        const docId = sid.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const docRef = db.collection('whatsappMessages').doc(docId);
+        const existingSnap = await docRef.get();
+
+        if (!existingSnap.exists) {
+          const profileName = String(form.ProfileName || '').trim();
+          const matchedPatient = await findActivePatientByPhone(db, fromDigits);
+          const { date, time, receivedAt } = formatDateAndTimeIST();
+          const mediaMeta = extractTwilioMediaMeta(form, docId);
+          const messageBody =
+            bodyText ||
+            (mediaMeta.mediaType === 'image'
+              ? '[Photo attached]'
+              : mediaMeta.mediaId
+                ? `[Attachment: ${mediaMeta.mediaFilename || 'file'}]`
+                : '[WhatsApp message received]');
+
+          await docRef.set({
+            id: docId,
+            metaMessageId: sid,
+            provider: 'twilio',
+            patientId: matchedPatient ? matchedPatient._id : null,
+            patientCode: matchedPatient ? matchedPatient.patientCode || '' : '',
+            patientName:
+              matchedPatient?.name || profileName || formatPhoneDisplay(fromDigits),
+            phone: matchedPatient?.phone || formatPhoneDisplay(fromDigits),
+            phoneLast10: last10Digits(fromDigits),
+            message: messageBody,
+            ...mediaMeta,
+            type: 'Incoming',
+            date,
+            time,
+            receivedAt,
+            status: 'Received',
+            appointmentBooked: false,
+            appointmentNumber: null,
+            source: 'Twilio WhatsApp',
+          });
+        }
+      }
+
+      return sendTwimlOk(res);
+    } catch (err) {
+      return sendJson(res, 500, {
+        ok: false,
+        error: err?.message || 'Failed to process Twilio WhatsApp webhook.',
+      });
+    }
+  }
+
+  // 3. Meta WhatsApp Cloud API Webhook (JSON + HMAC-SHA256)
   let rawBody;
   try {
     rawBody = await readRawBody(req);

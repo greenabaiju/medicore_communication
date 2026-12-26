@@ -7,13 +7,68 @@ export default async function handler(req, res) {
     return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   }
 
+  let caller;
   try {
-    await verifyActiveStaff(req);
+    caller = await verifyActiveStaff(req);
   } catch (err) {
     return sendJson(res, err.status || 401, {
       ok: false,
       error: err.message || 'Unauthorized.',
     });
+  }
+
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const mediaId = String(url.searchParams.get('mediaId') || '').trim();
+  if (!mediaId || !/^[a-zA-Z0-9_-]+$/.test(mediaId)) {
+    return sendJson(res, 400, { ok: false, error: 'Valid mediaId is required.' });
+  }
+
+  // Twilio Sandbox / Production media proxy (uses Basic Auth on MediaUrl0)
+  if (mediaId.startsWith('twilio_')) {
+    const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+    const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+    if (!accountSid || !authToken) {
+      return sendJson(res, 503, {
+        ok: false,
+        error: 'Twilio credentials are not configured on the server.',
+      });
+    }
+    try {
+      const docId = mediaId.slice('twilio_'.length);
+      const snap = await caller.db.collection('whatsappMessages').doc(docId).get();
+      const mediaUrl = snap.exists ? String(snap.data()?.mediaUrl || '') : '';
+      if (!mediaUrl || !mediaUrl.startsWith('https://api.twilio.com/')) {
+        return sendJson(res, 404, {
+          ok: false,
+          error: 'Twilio media attachment was not found.',
+        });
+      }
+      const authHeader = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+      const fileResp = await fetch(mediaUrl, {
+        headers: { Authorization: `Basic ${authHeader}` },
+      });
+      if (!fileResp.ok) {
+        return sendJson(res, 502, {
+          ok: false,
+          error: 'Failed to download media stream from Twilio.',
+        });
+      }
+      const arrayBuffer = await fileResp.arrayBuffer();
+      const contentType =
+        snap.data()?.mediaMimeType ||
+        fileResp.headers.get('content-type') ||
+        'application/octet-stream';
+      res.statusCode = 200;
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.end(Buffer.from(arrayBuffer));
+      return;
+    } catch (err) {
+      return sendJson(res, 500, {
+        ok: false,
+        error: err?.message || 'Error proxying Twilio WhatsApp media.',
+      });
+    }
   }
 
   const token = process.env.META_ACCESS_TOKEN || '';
@@ -23,12 +78,6 @@ export default async function handler(req, res) {
       ok: false,
       error: 'META_ACCESS_TOKEN is not configured on the server.',
     });
-  }
-
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const mediaId = String(url.searchParams.get('mediaId') || '').trim();
-  if (!mediaId || !/^[a-zA-Z0-9_-]+$/.test(mediaId)) {
-    return sendJson(res, 400, { ok: false, error: 'Valid mediaId is required.' });
   }
 
   try {
