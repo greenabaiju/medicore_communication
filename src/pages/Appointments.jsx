@@ -19,6 +19,7 @@ import {
   History,
   ArrowRight,
   Pencil,
+  MessageSquare,
 } from 'lucide-react';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -46,6 +47,7 @@ import {
   rebookAppointmentFs,
   rescheduleAppointmentFs,
   restoreAppointmentFs,
+  sendWhatsAppApi,
   updateAppointmentPaymentFs,
   updateAppointmentStatusFs,
   updatePatientAcrossFirestore,
@@ -212,6 +214,7 @@ export function Appointments() {
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [savingPayment, setSavingPayment] = useState(false);
   const [savingEditPatient, setSavingEditPatient] = useState(false);
+  const [sendingWaAptId, setSendingWaAptId] = useState(null);
   const effectiveSelectedPatientId = (store.patients || []).some(
     (p) => p._id === selectedPatientId
   )
@@ -945,6 +948,57 @@ export function Appointments() {
       });
     } finally {
       setSavingPayment(false);
+    }
+  };
+
+  const handleSendAppointmentWhatsApp = async (apt) => {
+    if (!apt || sendingWaAptId) return;
+    const phone = apt.patientId?.phone || '';
+    if (!phone) {
+      setActionBanner({
+        tone: 'warning',
+        text: `No phone number found for ${apt.patientId?.name || 'this patient'}.`,
+      });
+      return;
+    }
+    const actionType =
+      apt.isRescheduled || (apt.rescheduleHistory?.length || 0) > 0
+        ? 'reschedule-appointment'
+        : 'confirm-appointment';
+    setSendingWaAptId(apt._id);
+    try {
+      const res = await sendWhatsAppApi({
+        action: actionType,
+        appointmentId: apt._id,
+        appointmentNumber: apt.appointmentNumber || '',
+        patientId: apt.patientUid || apt.patientId?._id || null,
+        patientCode: apt.patientId?.patientCode || '',
+        patientName: apt.patientId?.name || 'Patient',
+        phone,
+        doctorName: apt.doctorId?.name || 'Dr. Babu',
+        appointmentDate: apt.appointmentDate || '',
+        timeSlot: apt.timeSlot || '',
+      });
+      if (!res?.ok) {
+        setActionBanner({
+          tone: 'warning',
+          text: res?.error || 'Could not send WhatsApp confirmation.',
+        });
+        return;
+      }
+      setActionBanner({
+        tone: 'success',
+        text:
+          res.message ||
+          `WhatsApp confirmation sent to ${apt.patientId?.name || phone}.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: 'warning',
+        text: err?.message || 'Could not send WhatsApp confirmation.',
+      });
+    } finally {
+      setSendingWaAptId(null);
     }
   };
 
@@ -1812,6 +1866,27 @@ export function Appointments() {
                             Reopen Visit
                           </button>
                         )}
+                        {(apt.status === 'Pending' || apt.status === 'Confirmed') &&
+                          apt.patientId?.phone && (
+                            <button
+                              type="button"
+                              disabled={sendingWaAptId === apt._id}
+                              onClick={() => handleSendAppointmentWhatsApp(apt)}
+                              title={
+                                apt.lastWhatsappSentAt
+                                  ? `Last WhatsApp sent on ${formatDateYmd(apt.lastWhatsappSentAt)} — click to resend`
+                                  : 'Send WhatsApp booking confirmation to patient'
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8F6F5] hover:bg-[#159A9A] border border-[#BCE3E1] hover:border-[#159A9A] text-[#075B5B] hover:text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-60"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              {sendingWaAptId === apt._id
+                                ? 'Sending...'
+                                : apt.lastWhatsappSentAt
+                                  ? 'Resend WhatsApp'
+                                  : 'Send WhatsApp'}
+                            </button>
+                          )}
                         {isRescheduled && (
                           <button
                             type="button"
@@ -2217,6 +2292,28 @@ export function Appointments() {
                                   Reopen
                                 </button>
                               )}
+                              {(apt.status === 'Pending' ||
+                                apt.status === 'Confirmed') &&
+                                apt.patientId?.phone && (
+                                  <button
+                                    type="button"
+                                    disabled={sendingWaAptId === apt._id}
+                                    onClick={() => handleSendAppointmentWhatsApp(apt)}
+                                    title={
+                                      apt.lastWhatsappSentAt
+                                        ? `Last WhatsApp sent ${formatDateYmd(apt.lastWhatsappSentAt)}`
+                                        : 'Send WhatsApp booking confirmation'
+                                    }
+                                    className="col-span-2 w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E8F6F5] hover:bg-[#159A9A] border border-[#BCE3E1] hover:border-[#159A9A] text-[#075B5B] hover:text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5" />
+                                    {sendingWaAptId === apt._id
+                                      ? 'Sending...'
+                                      : apt.lastWhatsappSentAt
+                                        ? 'Resend WhatsApp'
+                                        : 'Send WhatsApp'}
+                                  </button>
+                                )}
                               {canBook &&
                                 apt.status !== 'Completed' &&
                                 apt.status !== 'Cancelled' &&

@@ -158,7 +158,11 @@ function ForgotPasswordPage() {
               </button>
             </form>
 
-            <div className="mt-5 pt-4 border-t border-white/15 text-center">
+            <p className="text-[11px] text-white/60 text-center mt-3.5 leading-relaxed">
+              Reset links are emailed to your registered work email. If your account uses an internal clinic email, contact Dr. Babu (Admin) to reset your password in Staff Management.
+            </p>
+
+            <div className="mt-4 pt-4 border-t border-white/15 text-center">
               <Link
                 to="/"
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#00F5D4] hover:text-white transition-colors"
