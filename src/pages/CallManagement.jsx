@@ -29,7 +29,7 @@ import {
   phonesMatch,
 } from '../data/dummyStore';
 import { useCrm } from '../firebase/useCrm';
-import { deleteCallFs, updateCallFs } from '../firebase/crmActions';
+import { deleteCallFs, last10DigitsFs, updateCallFs } from '../firebase/crmActions';
 
 export function CallManagement() {
   const navigate = useNavigate();
@@ -55,17 +55,20 @@ export function CallManagement() {
 
   // Edit & Delete Call Modals
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingCallId, setEditingCallId] = useState(null);
   const [editCallForm, setEditCallForm] = useState({
     callerName: '',
     callerPhone: '',
     callType: 'Incoming',
   });
   const [editModalError, setEditModalError] = useState('');
+  const [savingCall, setSavingCall] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState('');
 
   const calls = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
     return allCalls.filter((c) => {
       const direction = c.callType === 'Outgoing' ? 'Outgoing' : 'Incoming';
       if (callTypeTab !== 'All' && direction !== callTypeTab) return false;
@@ -83,7 +86,10 @@ export function CallManagement() {
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const phoneDigits = String(c.callerPhone || '').replace(/\D/g, '');
+        if (!hay.includes(q) && !(qDigits.length >= 4 && phoneDigits.includes(qDigits))) {
+          return false;
+        }
       }
       return true;
     });
@@ -203,31 +209,50 @@ export function CallManagement() {
   };
 
   const handleConfirmToggleAppointmentBooked = async () => {
-    if (!toggleBookingTarget) return;
-    const call = toggleBookingTarget;
-    const nextValue = !call.appointmentGiven;
-    await updateCallFs(call._id, {
-      appointmentGiven: nextValue,
-      appointmentNumber: nextValue ? call.appointmentNumber || null : null,
-    });
-    if (selectedCall?._id === call._id) {
-      setEditAppointmentGiven(nextValue);
+    if (!toggleBookingTarget || savingCall) return;
+    setSavingCall(true);
+    try {
+      const call = toggleBookingTarget;
+      const nextValue = !call.appointmentGiven;
+      const res = await updateCallFs(call._id, {
+        appointmentGiven: nextValue,
+        appointmentNumber: nextValue ? call.appointmentNumber || null : null,
+      });
+      if (!res?.ok) {
+        setFeedback(res?.error || 'Could not update call booking status.');
+        return;
+      }
+      if (selectedCall?._id === call._id) {
+        setEditAppointmentGiven(nextValue);
+      }
+      setToggleBookingTarget(null);
+    } finally {
+      setSavingCall(false);
     }
-    setToggleBookingTarget(null);
   };
 
   const handleSaveCallDetails = async () => {
-    if (!selectedCall) return;
-    await updateCallFs(selectedCall._id, {
-      callType: editCallType,
-      appointmentGiven: editAppointmentGiven,
-      notes: editNotes.trim(),
-    });
-    setFeedback('Call details updated successfully.');
+    if (!selectedCall || savingCall) return;
+    setSavingCall(true);
+    try {
+      const res = await updateCallFs(selectedCall._id, {
+        callType: editCallType,
+        appointmentGiven: editAppointmentGiven,
+        notes: editNotes.trim(),
+      });
+      setFeedback(
+        res?.ok
+          ? 'Call details updated successfully.'
+          : res?.error || 'Could not update call details.'
+      );
+    } finally {
+      setSavingCall(false);
+    }
   };
 
   const openEditCallModal = (call) => {
     if (!call) return;
+    setEditingCallId(call._id);
     setEditCallForm({
       callerName: call.callerName || '',
       callerPhone: call.callerPhone || '',
@@ -239,7 +264,8 @@ export function CallManagement() {
 
   const handleUpdateCallInfo = async (e) => {
     e.preventDefault();
-    if (!selectedCall) return;
+    const targetId = editingCallId || selectedCall?._id;
+    if (!targetId || savingCall) return;
     setEditModalError('');
     if (!editCallForm.callerName.trim() || !editCallForm.callerPhone.trim()) {
       setEditModalError('Caller name and phone number are required.');
@@ -250,18 +276,32 @@ export function CallManagement() {
       return;
     }
 
-    await updateCallFs(selectedCall._id, {
-      callerName: editCallForm.callerName.trim(),
-      callerPhone: editCallForm.callerPhone.trim(),
-      callType: editCallForm.callType,
-    });
-    setEditCallType(editCallForm.callType);
-    setEditModalOpen(false);
-    setFeedback('Call information updated.');
+    setSavingCall(true);
+    try {
+      const trimmedPhone = editCallForm.callerPhone.trim();
+      const res = await updateCallFs(targetId, {
+        callerName: editCallForm.callerName.trim(),
+        callerPhone: trimmedPhone,
+        phoneLast10: last10DigitsFs(trimmedPhone),
+        callType: editCallForm.callType,
+      });
+      if (!res?.ok) {
+        setEditModalError(res?.error || 'Could not update call information.');
+        return;
+      }
+      if (selectedCall?._id === targetId) {
+        setEditCallType(editCallForm.callType);
+      }
+      setEditingCallId(null);
+      setEditModalOpen(false);
+      setFeedback('Call information updated.');
+    } finally {
+      setSavingCall(false);
+    }
   };
 
   const handleConfirmDeleteCall = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || savingCall) return;
     if (deleteTarget.appointmentNumber) {
       const linkedApt = (allAppointments || []).find(
         (a) =>
@@ -276,12 +316,21 @@ export function CallManagement() {
       }
     }
 
-    const removedId = deleteTarget._id;
-    await deleteCallFs(removedId);
-    setDeleteTarget(null);
-    setDeleteError('');
-    if (selectedCallId === removedId) {
-      setSelectedCallId(null);
+    setSavingCall(true);
+    try {
+      const removedId = deleteTarget._id;
+      const res = await deleteCallFs(removedId);
+      if (!res?.ok) {
+        setDeleteError(res?.error || 'Could not delete call record.');
+        return;
+      }
+      setDeleteTarget(null);
+      setDeleteError('');
+      if (selectedCallId === removedId) {
+        setSelectedCallId(null);
+      }
+    } finally {
+      setSavingCall(false);
     }
   };
 
@@ -372,17 +421,6 @@ export function CallManagement() {
               className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
               aria-label="Filter by date"
             />
-
-            <select
-              value={callTypeTab}
-              onChange={(e) => setCallTypeTab(e.target.value)}
-              className="px-3 py-2 text-sm bg-white border border-[#DCEDEC] rounded-xl text-[#17343D] focus:outline-none focus:border-[#159A9A]"
-              aria-label="Filter by status"
-            >
-              <option value="All">All Statuses</option>
-              <option value="Incoming">Incoming</option>
-              <option value="Outgoing">Outgoing</option>
-            </select>
 
             <select
               value={appointmentFilter}

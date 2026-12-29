@@ -89,6 +89,13 @@ export default async function handler(req, res) {
       const employeeId =
         requestedEmpId || nextEmployeeIdFromList(allStaff, role);
 
+      if (!/^[A-Z0-9_-]{2,32}$/.test(employeeId)) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Employee ID must be 2–32 characters (letters, numbers, - or _).',
+        });
+      }
+
       if (
         allStaff.some(
           (s) => String(s.employeeId || '').toUpperCase() === employeeId
@@ -100,12 +107,15 @@ export default async function handler(req, res) {
         });
       }
 
+      const initialIsActive =
+        body.isActive !== undefined ? Boolean(body.isActive) : true;
+
       const authUser = await auth.createUser({
         email,
         password,
         displayName: name,
         emailVerified: true,
-        disabled: false,
+        disabled: !initialIsActive,
       });
 
       const nowIso = new Date().toISOString();
@@ -120,7 +130,7 @@ export default async function handler(req, res) {
         department,
         specialization,
         shift,
-        isActive: true,
+        isActive: initialIsActive,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -129,12 +139,15 @@ export default async function handler(req, res) {
       batch.set(db.collection('staff').doc(authUser.uid), staffRecord);
       batch.set(db.collection('loginDirectory').doc(employeeId), {
         email,
-        uid: authUser.uid,
-        role,
         employeeId,
         updatedAt: nowIso,
       });
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (commitErr) {
+        await auth.deleteUser(authUser.uid).catch(() => {});
+        throw commitErr;
+      }
 
       return sendJson(res, 201, { ok: true, staff: staffRecord });
     }
@@ -177,13 +190,30 @@ export default async function handler(req, res) {
           error: 'Name, email, and employee ID are required.',
         });
       }
+      if (!/^[A-Z0-9_-]{2,32}$/.test(nextEmployeeId)) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Employee ID must be 2–32 characters (letters, numbers, - or _).',
+        });
+      }
+
+      const allStaffSnap = await db.collection('staff').get();
+      const duplicateEmp = allStaffSnap.docs.find((d) => {
+        if (d.id === targetUid) return false;
+        return String(d.data()?.employeeId || '').toUpperCase() === nextEmployeeId;
+      });
+      if (duplicateEmp) {
+        return sendJson(res, 409, {
+          ok: false,
+          error: `Employee ID ${nextEmployeeId} is already assigned to another staff member.`,
+        });
+      }
 
       // Never allow deactivating or demoting the last active doctor/admin
       const wasOwner = current.role === 'doctor' || current.role === 'admin';
       const remainsActiveOwner =
         nextIsActive && (nextRole === 'doctor' || nextRole === 'admin');
       if (wasOwner && !remainsActiveOwner) {
-        const allStaffSnap = await db.collection('staff').get();
         const otherActiveOwners = allStaffSnap.docs.filter((d) => {
           if (d.id === targetUid) return false;
           const data = d.data();
@@ -238,11 +268,13 @@ export default async function handler(req, res) {
       const oldEmpKey = String(current.employeeId || '').toUpperCase();
       if (oldEmpKey && oldEmpKey !== nextEmployeeId) {
         batch.delete(db.collection('loginDirectory').doc(oldEmpKey));
+        if (oldEmpKey === 'DOC001') {
+          batch.delete(db.collection('loginDirectory').doc('ADM001'));
+          batch.delete(db.collection('loginDirectory').doc('ADMIN@MEDICORE.COM'));
+        }
       }
       batch.set(db.collection('loginDirectory').doc(nextEmployeeId), {
         email: nextEmail,
-        uid: targetUid,
-        role: nextRole,
         employeeId: nextEmployeeId,
         updatedAt: nowIso,
       });
@@ -250,16 +282,12 @@ export default async function handler(req, res) {
       if (nextEmployeeId === 'DOC001') {
         batch.set(db.collection('loginDirectory').doc('ADM001'), {
           email: nextEmail,
-          uid: targetUid,
-          role: nextRole,
           employeeId: 'ADM001',
           aliasFor: 'DOC001',
           updatedAt: nowIso,
         });
         batch.set(db.collection('loginDirectory').doc('ADMIN@MEDICORE.COM'), {
           email: nextEmail,
-          uid: targetUid,
-          role: nextRole,
           employeeId: 'ADM001',
           aliasFor: 'DOC001',
           updatedAt: nowIso,
@@ -282,6 +310,11 @@ export default async function handler(req, res) {
           ok: false,
           error: 'Valid staff UID and a password of at least 6 characters are required.',
         });
+      }
+
+      const staffSnap = await db.collection('staff').doc(targetUid).get();
+      if (!staffSnap.exists) {
+        return sendJson(res, 404, { ok: false, error: 'Staff member not found.' });
       }
 
       await auth.updateUser(targetUid, { password: newPassword });
@@ -355,9 +388,12 @@ export default async function handler(req, res) {
       const batch = db.batch();
       batch.delete(staffRef);
       if (target.employeeId) {
-        batch.delete(
-          db.collection('loginDirectory').doc(String(target.employeeId).toUpperCase())
-        );
+        const empKey = String(target.employeeId).toUpperCase();
+        batch.delete(db.collection('loginDirectory').doc(empKey));
+        if (empKey === 'DOC001') {
+          batch.delete(db.collection('loginDirectory').doc('ADM001'));
+          batch.delete(db.collection('loginDirectory').doc('ADMIN@MEDICORE.COM'));
+        }
       }
       await batch.commit();
 
@@ -374,6 +410,18 @@ export default async function handler(req, res) {
       return sendJson(res, 409, {
         ok: false,
         error: 'An account with this email address already exists.',
+      });
+    }
+    if (code === 'auth/user-not-found') {
+      return sendJson(res, 404, {
+        ok: false,
+        error: 'Authentication account not found for this staff member.',
+      });
+    }
+    if (code === 'auth/invalid-email' || code === 'auth/invalid-password') {
+      return sendJson(res, 400, {
+        ok: false,
+        error: err?.message || 'Invalid email or password format.',
       });
     }
     return sendJson(res, 500, {

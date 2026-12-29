@@ -22,6 +22,32 @@ import {
 
 const WINDOW_MS_24H = 24 * 60 * 60 * 1000;
 
+function parseMessageTimestampMs(msg) {
+  if (!msg) return 0;
+  if (msg.receivedAt) {
+    const parsed = Date.parse(msg.receivedAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const datePart = String(msg.date || '').trim();
+  const timePart = String(msg.time || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    const [y, m, d] = datePart.split('-').map(Number);
+    const tMatch = timePart.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    if (tMatch) {
+      let hh = Number(tMatch[1]);
+      const mm = Number(tMatch[2]);
+      const mer = (tMatch[3] || '').toUpperCase();
+      if (mer === 'PM' && hh < 12) hh += 12;
+      if (mer === 'AM' && hh === 12) hh = 0;
+      const dt = new Date(y, m - 1, d, hh, mm, 0);
+      if (Number.isFinite(dt.getTime())) return dt.getTime();
+    }
+    const dt = new Date(y, m - 1, d, 0, 0, 0);
+    if (Number.isFinite(dt.getTime())) return dt.getTime();
+  }
+  return 0;
+}
+
 function MediaAttachmentBubble({ msg }) {
   const [loading, setLoading] = useState(false);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -186,12 +212,17 @@ export function WhatsAppChatDrawer({
     if (!phoneLast10) return [];
     return (allMessages || [])
       .filter((m) => last10DigitsFs(m.phone) === phoneLast10)
-      .sort((a, b) =>
-        String(a.receivedAt || `${a.date || ''} ${a.time || ''}`).localeCompare(
-          String(b.receivedAt || `${b.date || ''} ${b.time || ''}`)
-        )
-      );
+      .sort((a, b) => {
+        const diff = parseMessageTimestampMs(a) - parseMessageTimestampMs(b);
+        if (diff !== 0) return diff;
+        return String(a.id || '').localeCompare(String(b.id || ''));
+      });
   }, [allMessages, phoneLast10]);
+
+  useEffect(() => {
+    setReplyText('');
+    setSendError('');
+  }, [open, activeMessage?.id, phoneLast10]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -204,7 +235,7 @@ export function WhatsAppChatDrawer({
     let latestIncomingMs = 0;
     for (const m of threadMessages) {
       if (m.type === 'Outgoing') continue;
-      const ts = m.receivedAt ? Date.parse(m.receivedAt) : 0;
+      const ts = parseMessageTimestampMs(m);
       if (Number.isFinite(ts) && ts > latestIncomingMs) {
         latestIncomingMs = ts;
       }

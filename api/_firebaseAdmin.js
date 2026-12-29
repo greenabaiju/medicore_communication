@@ -78,7 +78,8 @@ export function sendJson(res, status, payload) {
 }
 
 export function applyCors(req, res, methods = 'POST, OPTIONS') {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const configuredOrigin = String(process.env.ALLOWED_ORIGIN || '').trim();
+  res.setHeader('Access-Control-Allow-Origin', configuredOrigin || '*');
   res.setHeader('Access-Control-Allow-Methods', methods);
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -197,8 +198,9 @@ export function formatE164Digits(phone = '') {
 export function formatPhoneDisplay(raw = '') {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('+')) return trimmed;
   const digits = normalizePhoneDigits(trimmed);
+  if (!digits) return '';
+  if (trimmed.startsWith('+')) return trimmed;
   if (digits.length === 10) return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
   if (digits.length === 12 && digits.startsWith('91')) {
     return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
@@ -219,16 +221,6 @@ export async function findActivePatientByPhone(db, rawPhone) {
   for (const docSnap of indexed.docs) {
     const data = docSnap.data();
     if (data.isArchived !== true) {
-      return { _id: docSnap.id, ...data };
-    }
-  }
-
-  // Fallback for any legacy patient docs that lack phoneLast10
-  const allSnap = await db.collection('patients').limit(500).get();
-  for (const docSnap of allSnap.docs) {
-    const data = docSnap.data();
-    if (data.isArchived === true) continue;
-    if (last10Digits(data.phone) === targetLast10) {
       return { _id: docSnap.id, ...data };
     }
   }

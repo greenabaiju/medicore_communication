@@ -103,6 +103,7 @@ export function Appointments() {
   const prefillRefId = searchParams.get('refId') || '';
   const prefillDate = searchParams.get('date') || '';
   const prefillSlot = searchParams.get('slot') || '';
+  const prefillDoctorId = searchParams.get('doctorId') || '';
   const prefillWalkinQuery = searchParams.get('walkinQuery') || '';
   const prefillNewCallerName = searchParams.get('newCallerName') || '';
   const prefillNewCallerPhone = searchParams.get('newCallerPhone') || '';
@@ -184,15 +185,17 @@ export function Appointments() {
       setBookingSourceChoice(prefillSource);
     }
   }
-  const [selectedDoctorId, setSelectedDoctorId] = useState('');
+  const [selectedDoctorId, setSelectedDoctorId] = useState(
+    () => prefillDoctorId || ''
+  );
   const [appointmentType, setAppointmentType] = useState('General Consultation');
   const [bookingDate, setBookingDate] = useState(() =>
     prefillDate && prefillDate >= getTodayYmd() ? prefillDate : getTodayYmd()
   );
   const [selectedSlot, setSelectedSlot] = useState(() => prefillSlot || '');
-  const prefillDateSlotKey = `${prefillDate}|${prefillSlot}`;
+  const prefillDateSlotKey = `${prefillDate}|${prefillSlot}|${prefillDoctorId}`;
   const [prevPrefillDateSlotKey, setPrevPrefillDateSlotKey] = useState(prefillDateSlotKey);
-  if ((prefillDate || prefillSlot) && prefillDateSlotKey !== prevPrefillDateSlotKey) {
+  if ((prefillDate || prefillSlot || prefillDoctorId) && prefillDateSlotKey !== prevPrefillDateSlotKey) {
     setPrevPrefillDateSlotKey(prefillDateSlotKey);
     if (prefillDate && prefillDate >= getTodayYmd()) {
       setBookingDate(prefillDate);
@@ -200,9 +203,15 @@ export function Appointments() {
     if (prefillSlot) {
       setSelectedSlot(prefillSlot);
     }
+    if (prefillDoctorId) {
+      setSelectedDoctorId(prefillDoctorId);
+    }
   }
   const [bookingMessage, setBookingMessage] = useState('');
   const [bookingError, setBookingError] = useState('');
+  const [submittingBooking, setSubmittingBooking] = useState(false);
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [savingEditPatient, setSavingEditPatient] = useState(false);
   const effectiveSelectedPatientId = (store.patients || []).some(
     (p) => p._id === selectedPatientId
   )
@@ -391,7 +400,12 @@ export function Appointments() {
             .filter(Boolean)
             .join(' ')
             .toLowerCase();
-          return hay.includes(q);
+          const qDigits = q.replace(/\D/g, '');
+          const phoneDigits = String(a.patientId?.phone || '').replace(/\D/g, '');
+          return (
+            hay.includes(q) ||
+            (qDigits.length >= 4 && phoneDigits.includes(qDigits))
+          );
         });
 
     return [...matched].sort((a, b) => {
@@ -509,6 +523,7 @@ export function Appointments() {
 
   const handleBookAppointment = async (e) => {
     e.preventDefault();
+    if (submittingBooking) return;
     setBookingError('');
     setBookingMessage('');
     if (doctors.length === 0) {
@@ -619,47 +634,56 @@ export function Appointments() {
           ? 'Walk-in'
           : bookingSourceChoice || 'Walk-in';
 
-    if (resolvedPatient) {
-      const ageChanged = (resolvedPatient.age ?? null) !== parsedAge;
-      const bgChanged = (resolvedPatient.bloodGroup || '') !== normalizedBloodGroup;
-      if (ageChanged || bgChanged) {
-        const updated = await updatePatientAcrossFirestore(
-          resolvedPatient._id,
-          { age: parsedAge, bloodGroup: normalizedBloodGroup },
-          store.patients || []
-        );
-        if (updated.ok && updated.patient) {
-          resolvedPatient = updated.patient;
+    setSubmittingBooking(true);
+    let bookRes;
+    try {
+      if (!isNewWalkin && resolvedPatient) {
+        const ageChanged = (resolvedPatient.age ?? null) !== parsedAge;
+        const bgChanged = (resolvedPatient.bloodGroup || '') !== normalizedBloodGroup;
+        if (ageChanged || bgChanged) {
+          const updated = await updatePatientAcrossFirestore(
+            resolvedPatient._id,
+            { age: parsedAge, bloodGroup: normalizedBloodGroup },
+            store.patients || []
+          );
+          if (updated.ok && updated.patient) {
+            resolvedPatient = updated.patient;
+          }
         }
       }
-    }
 
-    const bookRes = await bookAppointmentFs({
-      patient: isNewWalkin ? null : resolvedPatient,
-      newPatientFields: isNewWalkin
-        ? {
-            name: walkinName.trim(),
-            phone: walkinPhone.trim(),
-            age: parsedAge,
-            bloodGroup: normalizedBloodGroup,
-          }
-        : null,
-      doctor,
-      appointmentDate: bookingDate,
-      timeSlot: effectiveSelectedSlot,
-      appointmentType,
-      status: 'Confirmed',
-      paymentStatus: bookingPaymentStatus,
-      paymentMethod: bookingPaymentStatus === 'Paid' ? bookingPaymentMethod : '',
-      source: bookingSource,
-      sourceRefId: matchesLinkedPatient ? prefillRefId : null,
-      notes: matchesLinkedPatient
-        ? `Booked from ${bookingSource} (${prefillRefId})`
-        : bookingSource === 'Walk-in'
-          ? 'Walk-in front desk booking'
-          : '',
-      bookedBy: user?.name || 'Front Desk',
-    });
+      bookRes = await bookAppointmentFs({
+        patient: isNewWalkin ? null : resolvedPatient,
+        newPatientFields: isNewWalkin
+          ? {
+              name: walkinName.trim(),
+              phone: walkinPhone.trim(),
+              age: parsedAge,
+              bloodGroup: normalizedBloodGroup,
+            }
+          : null,
+        doctor,
+        appointmentDate: bookingDate,
+        timeSlot: effectiveSelectedSlot,
+        appointmentType,
+        status: 'Confirmed',
+        paymentStatus: bookingPaymentStatus,
+        paymentMethod: bookingPaymentStatus === 'Paid' ? bookingPaymentMethod : '',
+        source: bookingSource,
+        sourceRefId: matchesLinkedPatient ? prefillRefId : null,
+        notes: matchesLinkedPatient
+          ? `Booked from ${bookingSource} (${prefillRefId})`
+          : bookingSource === 'Walk-in'
+            ? 'Walk-in front desk booking'
+            : '',
+        bookedBy: user?.name || 'Front Desk',
+      });
+    } catch (err) {
+      setBookingError(err?.message || 'Could not book appointment.');
+      return;
+    } finally {
+      setSubmittingBooking(false);
+    }
 
     if (!bookRes.ok) {
       setBookingError(bookRes.error || 'Could not book appointment.');
@@ -731,7 +755,9 @@ export function Appointments() {
       undoAction: showUndo
         ? {
             label: 'Undo',
-            onUndo: () => handleStatusUpdate(aptId, prevStatus),
+            kind: 'status',
+            aptId,
+            prevStatus,
           }
         : null,
     });
@@ -845,9 +871,25 @@ export function Appointments() {
       text: `Appointment ${target.appointmentNumber} cancelled, time slot freed, and linked Call/WhatsApp status synced.`,
       undoAction: {
         label: 'Undo Cancel',
-        onUndo: () => handleRestoreAppointment(target),
+        kind: 'restore',
+        aptId: target._id,
       },
     });
+  };
+
+  const handleBannerUndo = async () => {
+    const undo = actionBanner?.undoAction;
+    if (!undo) return;
+    if (undo.kind === 'status' && undo.aptId) {
+      await handleStatusUpdate(undo.aptId, undo.prevStatus);
+      return;
+    }
+    if (undo.kind === 'restore' && undo.aptId) {
+      const latestApt = (store.appointments || []).find((a) => a._id === undo.aptId);
+      if (latestApt) {
+        await handleRestoreAppointment(latestApt);
+      }
+    }
   };
 
   const openPaymentModal = (apt) => {
@@ -860,25 +902,50 @@ export function Appointments() {
 
   const handleSavePayment = async (e) => {
     e.preventDefault();
-    if (!paymentTarget) return;
+    if (!paymentTarget || savingPayment) return;
     const nextStatus = editPaymentStatus === 'Paid' ? 'Paid' : 'Unpaid';
+    if (paymentTarget.status === 'Completed' && nextStatus !== 'Paid') {
+      setActionBanner({
+        tone: 'warning',
+        text: 'Completed appointments cannot be marked Unpaid. Reopen the appointment status first.',
+      });
+      setPaymentTarget(null);
+      return;
+    }
     const nextMethod = nextStatus === 'Paid' ? (editPaymentMethod === 'Cash' ? 'Cash' : 'UPI') : '';
     const aptNum = paymentTarget.appointmentNumber;
     const patName = paymentTarget.patientId?.name || 'Patient';
 
-    await updateAppointmentPaymentFs(paymentTarget._id, {
-      paymentStatus: nextStatus,
-      paymentMethod: nextMethod,
-    });
+    setSavingPayment(true);
+    try {
+      const res = await updateAppointmentPaymentFs(paymentTarget._id, {
+        paymentStatus: nextStatus,
+        paymentMethod: nextMethod,
+      });
+      if (!res?.ok) {
+        setActionBanner({
+          tone: 'warning',
+          text: res?.error || 'Could not update payment status.',
+        });
+        return;
+      }
 
-    setPaymentTarget(null);
-    setActionBanner({
-      tone: 'success',
-      text:
-        nextStatus === 'Paid'
-          ? `Payment for ${aptNum} (${patName}) marked as Paid via ${nextMethod}.`
-          : `Payment for ${aptNum} (${patName}) updated to Unpaid.`,
-    });
+      setPaymentTarget(null);
+      setActionBanner({
+        tone: 'success',
+        text:
+          nextStatus === 'Paid'
+            ? `Payment for ${aptNum} (${patName}) marked as Paid via ${nextMethod}.`
+            : `Payment for ${aptNum} (${patName}) updated to Unpaid.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: 'warning',
+        text: err?.message || 'Could not update payment status.',
+      });
+    } finally {
+      setSavingPayment(false);
+    }
   };
 
   const handleRebookAppointment = (apt) => {
@@ -1025,22 +1092,29 @@ export function Appointments() {
 
   const handleSaveEditPatient = async (e) => {
     e.preventDefault();
-    if (!editPatientTarget) return;
+    if (!editPatientTarget || savingEditPatient) return;
     setEditPatientError('');
-    const result = await updatePatientAcrossFirestore(
-      editPatientTarget._id,
-      editPatientForm,
-      store.patients || []
-    );
-    if (!result.ok) {
-      setEditPatientError(result.error);
-      return;
+    setSavingEditPatient(true);
+    try {
+      const result = await updatePatientAcrossFirestore(
+        editPatientTarget._id,
+        editPatientForm,
+        store.patients || []
+      );
+      if (!result.ok) {
+        setEditPatientError(result.error);
+        return;
+      }
+      setEditPatientTarget(null);
+      setActionBanner({
+        tone: 'success',
+        text: `Updated patient details for ${result.patient.name} (${result.patient.patientCode}) across all records.`,
+      });
+    } catch (err) {
+      setEditPatientError(err?.message || 'Failed to update patient details.');
+    } finally {
+      setSavingEditPatient(false);
     }
-    setEditPatientTarget(null);
-    setActionBanner({
-      tone: 'success',
-      text: `Updated patient details for ${result.patient.name} (${result.patient.patientCode}) across all records.`,
-    });
   };
 
   const handleRescheduleSubmit = async (e) => {
@@ -1215,7 +1289,7 @@ export function Appointments() {
             {actionBanner.undoAction && (
               <button
                 type="button"
-                onClick={actionBanner.undoAction.onUndo}
+                onClick={handleBannerUndo}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-current/25 text-xs font-semibold hover:bg-[#F1FAF9] transition-colors cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -2791,7 +2865,9 @@ export function Appointments() {
                   setPatientMode('existing');
                   setWalkinName('');
                   setWalkinPhone('');
-                  const resetPat = patients.find((p) => p._id === selectedPatientId);
+                  const resetPat = patients.find(
+                    (p) => p._id === effectiveSelectedPatientId
+                  );
                   setBookingAge(
                     resetPat?.age !== null && resetPat?.age !== undefined
                       ? String(resetPat.age)
@@ -2808,6 +2884,7 @@ export function Appointments() {
                     prefillPatientId ||
                     prefillDate ||
                     prefillSlot ||
+                    prefillDoctorId ||
                     prefillWalkinQuery ||
                     hasPrefillNewCaller
                   ) {
@@ -2820,10 +2897,10 @@ export function Appointments() {
               </button>
               <button
                 type="submit"
-                disabled={!effectiveSelectedSlot || doctors.length === 0}
+                disabled={!effectiveSelectedSlot || doctors.length === 0 || submittingBooking}
                 className="px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
               >
-                Confirm Booking
+                {submittingBooking ? 'Booking...' : 'Confirm Booking'}
               </button>
             </div>
           </form>
@@ -2860,17 +2937,27 @@ export function Appointments() {
               <div className="grid grid-cols-2 gap-2.5">
                 {['Paid', 'Unpaid'].map((statusOpt) => {
                   const active = editPaymentStatus === statusOpt;
+                  const lockedUnpaid =
+                    statusOpt === 'Unpaid' && paymentTarget.status === 'Completed';
                   return (
                     <button
                       key={statusOpt}
                       type="button"
+                      disabled={lockedUnpaid}
+                      title={
+                        lockedUnpaid
+                          ? 'Completed visits must remain Paid (reopen status first to mark Unpaid)'
+                          : undefined
+                      }
                       onClick={() => setEditPaymentStatus(statusOpt)}
-                      className={`px-3.5 py-2.5 rounded-xl border text-sm font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? statusOpt === 'Paid'
-                            ? 'bg-[#E5F5EE] border-[#16865D] text-[#116445]'
-                            : 'bg-[#FDF4E3] border-[#D99A32] text-[#9A6B16]'
-                          : 'bg-white border-[#DCEDEC] text-[#62777D] hover:bg-[#F1FAF9]'
+                      className={`px-3.5 py-2.5 rounded-xl border text-sm font-semibold transition-colors ${
+                        lockedUnpaid
+                          ? 'bg-[#F1FAF9] border-[#DCEDEC] text-[#62777D]/50 cursor-not-allowed'
+                          : active
+                            ? statusOpt === 'Paid'
+                              ? 'bg-[#E5F5EE] border-[#16865D] text-[#116445] cursor-pointer'
+                              : 'bg-[#FDF4E3] border-[#D99A32] text-[#9A6B16] cursor-pointer'
+                            : 'bg-white border-[#DCEDEC] text-[#62777D] hover:bg-[#F1FAF9] cursor-pointer'
                       }`}
                     >
                       {statusOpt}
@@ -3579,7 +3666,7 @@ export function Appointments() {
                   <input
                     type="number"
                     min={0}
-                    max={120}
+                    max={150}
                     value={editPatientForm.age}
                     onChange={(e) =>
                       setEditPatientForm({ ...editPatientForm, age: e.target.value })

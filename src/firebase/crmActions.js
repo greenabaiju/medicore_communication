@@ -38,15 +38,49 @@ export function buildSlotLockId(doctorUid, dateYmd, timeSlot) {
 export function isSlotInPastFs(dateYmd, slotHHMM) {
   if (!dateYmd) return false;
   const now = new Date();
-  const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
-    2,
-    '0'
-  )}-${String(now.getDate()).padStart(2, '0')}`;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+  const todayYmd = `${get('year')}-${get('month')}-${get('day')}`;
   if (dateYmd < todayYmd) return true;
   if (dateYmd > todayYmd) return false;
   if (!slotHHMM || !/^\d{2}:\d{2}$/.test(slotHHMM)) return false;
   const [hours, minutes] = slotHHMM.split(':').map(Number);
-  return hours * 60 + minutes <= now.getHours() * 60 + now.getMinutes();
+  const nowHours = Number(get('hour')) % 24;
+  const nowMinutes = Number(get('minute'));
+  return hours * 60 + minutes <= nowHours * 60 + nowMinutes;
+}
+
+function isValidPhoneFs(phone = '') {
+  const trimmed = String(phone || '').trim();
+  if (!trimmed || !/^[+\d\s()-]+$/.test(trimmed)) return false;
+  const digits = normalizePhoneDigitsFs(trimmed);
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+function isValidEmailFs(email = '') {
+  const trimmed = String(email || '').trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+async function commitChunkedUpdates(ops = []) {
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    const slice = ops.slice(i, i + CHUNK_SIZE);
+    for (const op of slice) {
+      batch.update(op.ref, op.data);
+    }
+    await batch.commit();
+  }
 }
 
 function buildAppointmentNumber(dateYmd, seqNum) {
@@ -64,8 +98,11 @@ export async function createPatientFs(fields = {}, existingPatients = []) {
   const email = String(fields.email || '').trim();
   const phoneLast10 = last10DigitsFs(phone);
 
-  if (!name || !phone || phoneLast10.length < 7) {
-    return { ok: false, error: 'Valid full name and mobile number are required.' };
+  if (!name || !isValidPhoneFs(phone)) {
+    return { ok: false, error: 'Valid full name and mobile number (7–15 digits) are required.' };
+  }
+  if (!isValidEmailFs(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
   }
 
   const dupName = existingPatients.find(
@@ -92,48 +129,52 @@ export async function createPatientFs(fields = {}, existingPatients = []) {
   const patientRef = doc(collection(db, 'patients'));
   const nowIso = new Date().toISOString();
 
-  const created = await runTransaction(db, async (tx) => {
-    const counterSnap = await tx.get(counterRef);
-    const prevNum = counterSnap.exists()
-      ? Number(counterSnap.data().lastPatientNum || 10420)
-      : 10420;
-    const nextNum = prevNum + 1;
-    const patientCode = `PT-${nextNum}`;
+  try {
+    const created = await runTransaction(db, async (tx) => {
+      const counterSnap = await tx.get(counterRef);
+      const prevNum = counterSnap.exists()
+        ? Number(counterSnap.data().lastPatientNum || 10420)
+        : 10420;
+      const nextNum = prevNum + 1;
+      const patientCode = `PT-${nextNum}`;
 
-    const record = {
-      _id: patientRef.id,
-      patientCode,
-      name,
-      phone,
-      phoneLast10,
-      email,
-      age:
-        fields.age !== '' &&
-        fields.age !== null &&
-        fields.age !== undefined &&
-        !Number.isNaN(Number(fields.age))
-          ? Number(fields.age)
-          : null,
-      gender: String(fields.gender || '').trim(),
-      bloodGroup: String(fields.bloodGroup || '').trim(),
-      address: String(fields.address || '').trim(),
-      source: String(fields.source || 'Manual').trim(),
-      notes: String(fields.notes || '').trim(),
-      isArchived: false,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+      const record = {
+        _id: patientRef.id,
+        patientCode,
+        name,
+        phone,
+        phoneLast10,
+        email,
+        age:
+          fields.age !== '' &&
+          fields.age !== null &&
+          fields.age !== undefined &&
+          !Number.isNaN(Number(fields.age))
+            ? Number(fields.age)
+            : null,
+        gender: String(fields.gender || '').trim(),
+        bloodGroup: String(fields.bloodGroup || '').trim(),
+        address: String(fields.address || '').trim(),
+        source: String(fields.source || 'Manual').trim(),
+        notes: String(fields.notes || '').trim(),
+        isArchived: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
 
-    tx.set(
-      counterRef,
-      { lastPatientNum: nextNum, updatedAt: nowIso },
-      { merge: true }
-    );
-    tx.set(patientRef, record);
-    return record;
-  });
+      tx.set(
+        counterRef,
+        { lastPatientNum: nextNum, updatedAt: nowIso },
+        { merge: true }
+      );
+      tx.set(patientRef, record);
+      return record;
+    });
 
-  return { ok: true, patient: created };
+    return { ok: true, patient: created };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to create patient record.' };
+  }
 }
 
 export async function updatePatientAcrossFirestore(
@@ -153,8 +194,11 @@ export async function updatePatientAcrossFirestore(
   const email = String(formFields.email ?? existing.email ?? '').trim();
   const phoneLast10 = last10DigitsFs(phone);
 
-  if (!name || !phone || phoneLast10.length < 7) {
-    return { ok: false, error: 'Full name and a valid mobile number are required.' };
+  if (!name || !isValidPhoneFs(phone)) {
+    return { ok: false, error: 'Full name and a valid mobile number (7–15 digits) are required.' };
+  }
+  if (!isValidEmailFs(email)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
   }
 
   const dupName = existingPatients.find(
@@ -231,53 +275,65 @@ export async function updatePatientAcrossFirestore(
     address: updatedFields.address,
   };
 
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'patients', patientId), updatedFields);
+  try {
+    const [aptSnap, callSnap, waSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'appointments'), where('patientUid', '==', patientId))
+      ),
+      getDocs(query(collection(db, 'calls'), where('patientUid', '==', patientId))),
+      getDocs(
+        query(
+          collection(db, 'whatsappMessages'),
+          where('patientId', '==', patientId)
+        )
+      ),
+    ]);
 
-  const [aptSnap, callSnap, waSnap] = await Promise.all([
-    getDocs(
-      query(collection(db, 'appointments'), where('patientUid', '==', patientId))
-    ),
-    getDocs(query(collection(db, 'calls'), where('patientUid', '==', patientId))),
-    getDocs(
-      query(
-        collection(db, 'whatsappMessages'),
-        where('patientId', '==', patientId)
-      )
-    ),
-  ]);
+    const ops = [{ ref: doc(db, 'patients', patientId), data: updatedFields }];
 
-  aptSnap.docs.forEach((d) => {
-    batch.update(d.ref, {
-      patientId: { ...(d.data().patientId || {}), ...patientSnapshot },
+    aptSnap.docs.forEach((d) => {
+      ops.push({
+        ref: d.ref,
+        data: {
+          patientId: { ...(d.data().patientId || {}), ...patientSnapshot },
+        },
+      });
     });
-  });
 
-  callSnap.docs.forEach((d) => {
-    batch.update(d.ref, {
-      callerName: updatedFields.name,
-      callerPhone: updatedFields.phone,
-      phoneLast10,
-      patientId: {
-        _id: patientId,
-        patientCode: existing.patientCode || '',
-        name: updatedFields.name,
-        phone: updatedFields.phone,
-        email: updatedFields.email,
-      },
+    callSnap.docs.forEach((d) => {
+      ops.push({
+        ref: d.ref,
+        data: {
+          callerName: updatedFields.name,
+          callerPhone: updatedFields.phone,
+          phoneLast10,
+          patientId: {
+            _id: patientId,
+            patientCode: existing.patientCode || '',
+            name: updatedFields.name,
+            phone: updatedFields.phone,
+            email: updatedFields.email,
+          },
+        },
+      });
     });
-  });
 
-  waSnap.docs.forEach((d) => {
-    batch.update(d.ref, {
-      patientName: updatedFields.name,
-      phone: updatedFields.phone,
-      phoneLast10,
+    waSnap.docs.forEach((d) => {
+      ops.push({
+        ref: d.ref,
+        data: {
+          patientName: updatedFields.name,
+          phone: updatedFields.phone,
+          phoneLast10,
+        },
+      });
     });
-  });
 
-  await batch.commit();
-  return { ok: true, patient: { ...existing, ...updatedFields } };
+    await commitChunkedUpdates(ops);
+    return { ok: true, patient: { ...existing, ...updatedFields } };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to update patient details.' };
+  }
 }
 
 export async function archivePatientFs(patientId, appointments = []) {
@@ -293,33 +349,41 @@ export async function archivePatientFs(patientId, appointments = []) {
     };
   }
 
-  const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'patients', patientId), {
-    isArchived: true,
-    archivedAt: nowIso,
-    updatedAt: nowIso,
-  });
+  try {
+    const nowIso = new Date().toISOString();
+    const [callSnap, waSnap] = await Promise.all([
+      getDocs(query(collection(db, 'calls'), where('patientUid', '==', patientId))),
+      getDocs(
+        query(
+          collection(db, 'whatsappMessages'),
+          where('patientId', '==', patientId)
+        )
+      ),
+    ]);
 
-  const [callSnap, waSnap] = await Promise.all([
-    getDocs(query(collection(db, 'calls'), where('patientUid', '==', patientId))),
-    getDocs(
-      query(
-        collection(db, 'whatsappMessages'),
-        where('patientId', '==', patientId)
-      )
-    ),
-  ]);
+    const ops = [
+      {
+        ref: doc(db, 'patients', patientId),
+        data: {
+          isArchived: true,
+          archivedAt: nowIso,
+          updatedAt: nowIso,
+        },
+      },
+    ];
 
-  callSnap.docs.forEach((d) => {
-    batch.update(d.ref, { _patientArchived: true });
-  });
-  waSnap.docs.forEach((d) => {
-    batch.update(d.ref, { _patientArchived: true });
-  });
+    callSnap.docs.forEach((d) => {
+      ops.push({ ref: d.ref, data: { _patientArchived: true } });
+    });
+    waSnap.docs.forEach((d) => {
+      ops.push({ ref: d.ref, data: { _patientArchived: true } });
+    });
 
-  await batch.commit();
-  return { ok: true };
+    await commitChunkedUpdates(ops);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to delete patient.' };
+  }
 }
 
 // ============================================================================
@@ -344,11 +408,28 @@ export async function bookAppointmentFs({
   if (!doctor?._id && !doctor?.uid) {
     return { ok: false, error: 'Please select an active doctor.' };
   }
-  if (!appointmentDate || !timeSlot) {
-    return { ok: false, error: 'Appointment date and time slot are required.' };
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(String(appointmentDate || '')) ||
+    !/^\d{2}:\d{2}$/.test(String(timeSlot || ''))
+  ) {
+    return { ok: false, error: 'Valid appointment date and time slot are required.' };
   }
   if (isSlotInPastFs(appointmentDate, timeSlot)) {
     return { ok: false, error: 'Cannot book a date or time slot in the past.' };
+  }
+  if (!patient && newPatientFields) {
+    const newName = String(newPatientFields.name || '').trim();
+    const newPhone = String(newPatientFields.phone || '').trim();
+    const newEmail = String(newPatientFields.email || '').trim();
+    if (!newName || !isValidPhoneFs(newPhone)) {
+      return {
+        ok: false,
+        error: 'Valid patient full name and mobile number (7–15 digits) are required.',
+      };
+    }
+    if (!isValidEmailFs(newEmail)) {
+      return { ok: false, error: 'Please enter a valid patient email address.' };
+    }
   }
 
   const doctorUid = doctor.uid || doctor._id;
@@ -552,20 +633,37 @@ export async function updateAppointmentStatusFs(appointmentId, nextStatus) {
         );
       }
 
-      tx.update(aptRef, { status: nextStatus, updatedAt: nowIso });
+      const doctorUid = data.doctorUid || data.doctorId?._id;
+      const lockId =
+        data.slotLockId ||
+        buildSlotLockId(doctorUid, data.appointmentDate, data.timeSlot);
+      const lockRef = lockId ? doc(db, 'slotLocks', lockId) : null;
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
 
-      if (nextStatus === 'Cancelled') {
-        const lockId =
-          data.slotLockId ||
-          buildSlotLockId(
-            data.doctorUid || data.doctorId?._id,
-            data.appointmentDate,
-            data.timeSlot
-          );
-        if (lockId) {
-          tx.delete(doc(db, 'slotLocks', lockId));
+      const releasesSlot = nextStatus === 'Cancelled' || nextStatus === 'No-Show';
+      const wasInactive = data.status === 'Cancelled' || data.status === 'No-Show';
+
+      if (releasesSlot) {
+        if (lockRef && lockSnap?.exists() && lockSnap.data()?.appointmentId === appointmentId) {
+          tx.delete(lockRef);
         }
+      } else if (wasInactive && lockRef) {
+        if (lockSnap?.exists() && lockSnap.data()?.appointmentId !== appointmentId) {
+          throw new Error(
+            `Slot ${data.timeSlot} on ${data.appointmentDate} is now occupied by another appointment.`
+          );
+        }
+        tx.set(lockRef, {
+          appointmentId,
+          appointmentNumber: data.appointmentNumber || '',
+          doctorUid,
+          appointmentDate: data.appointmentDate,
+          timeSlot: data.timeSlot,
+          createdAt: nowIso,
+        });
       }
+
+      tx.update(aptRef, { status: nextStatus, updatedAt: nowIso });
     });
     return { ok: true };
   } catch (err) {
@@ -588,20 +686,43 @@ export async function updateAppointmentPaymentFs(
         : 'UPI'
       : '';
 
-  await updateDoc(doc(db, 'appointments', appointmentId), {
-    paymentStatus: normalizedStatus,
-    paymentMethod: normalizedMethod,
-    updatedAt: new Date().toISOString(),
-  });
-  return { ok: true };
+  const aptRef = doc(db, 'appointments', appointmentId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(aptRef);
+      if (!snap.exists()) {
+        throw new Error('Appointment not found.');
+      }
+      const current = snap.data();
+      if (current.status === 'Completed' && normalizedStatus !== 'Paid') {
+        throw new Error(
+          'Completed appointments cannot be marked Unpaid. Reopen the appointment status first.'
+        );
+      }
+      tx.update(aptRef, {
+        paymentStatus: normalizedStatus,
+        paymentMethod: normalizedMethod,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || 'Failed to update payment status.',
+    };
+  }
 }
 
 export async function rescheduleAppointmentFs(
   appointmentId,
   { newDate, newTimeSlot, doctor = null, reason = '', rescheduledBy = '' }
 ) {
-  if (!newDate || !newTimeSlot) {
-    return { ok: false, error: 'New date and time slot are required.' };
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(String(newDate || '')) ||
+    !/^\d{2}:\d{2}$/.test(String(newTimeSlot || ''))
+  ) {
+    return { ok: false, error: 'Valid new date and time slot are required.' };
   }
   if (isSlotInPastFs(newDate, newTimeSlot)) {
     return {
@@ -634,18 +755,35 @@ export async function rescheduleAppointmentFs(
           current.timeSlot
         );
       const newLockId = buildSlotLockId(targetDoctorUid, newDate, newTimeSlot);
+      const wasInactive =
+        current.status === 'Cancelled' || current.status === 'No-Show';
 
-      if (newLockId !== oldLockId) {
-        const newLockSnap = await tx.get(doc(db, 'slotLocks', newLockId));
-        if (newLockSnap.exists()) {
+      const newLockRef = doc(db, 'slotLocks', newLockId);
+      const oldLockRef = oldLockId ? doc(db, 'slotLocks', oldLockId) : null;
+
+      // Read all lock documents before issuing any transaction writes
+      const newLockSnap = await tx.get(newLockRef);
+      const oldLockSnap =
+        oldLockRef && oldLockId !== newLockId ? await tx.get(oldLockRef) : null;
+
+      if (newLockId !== oldLockId || wasInactive) {
+        if (
+          newLockSnap.exists() &&
+          newLockSnap.data()?.appointmentId !== appointmentId
+        ) {
           throw new Error(
             `Slot ${newTimeSlot} on ${newDate} is already booked. Please choose another slot.`
           );
         }
-        if (oldLockId) {
-          tx.delete(doc(db, 'slotLocks', oldLockId));
+        if (
+          oldLockRef &&
+          oldLockId !== newLockId &&
+          oldLockSnap?.exists() &&
+          oldLockSnap.data()?.appointmentId === appointmentId
+        ) {
+          tx.delete(oldLockRef);
         }
-        tx.set(doc(db, 'slotLocks', newLockId), {
+        tx.set(newLockRef, {
           appointmentId,
           appointmentNumber: current.appointmentNumber || '',
           doctorUid: targetDoctorUid,
@@ -672,7 +810,7 @@ export async function rescheduleAppointmentFs(
         timeSlot: newTimeSlot,
         doctorUid: targetDoctorUid,
         ...(doctor ? { doctorId: { ...(current.doctorId || {}), ...doctor } } : {}),
-        status: current.status === 'Cancelled' ? 'Pending' : current.status,
+        status: wasInactive ? 'Pending' : current.status,
         slotLockId: newLockId,
         isRescheduled: true,
         rescheduleHistory: nextHistory,
@@ -711,9 +849,8 @@ export async function cancelAppointmentFs(
           data.appointmentDate,
           data.timeSlot
         );
-      if (lockId) {
-        tx.delete(doc(db, 'slotLocks', lockId));
-      }
+      const lockRef = lockId ? doc(db, 'slotLocks', lockId) : null;
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
 
       const callIds = new Set(linkedCallIds || []);
       if (data.source === 'Call' && data.sourceRefId) {
@@ -735,6 +872,14 @@ export async function cancelAppointmentFs(
         const wRef = doc(db, 'whatsappMessages', wId);
         const wSnap = await tx.get(wRef);
         if (wSnap.exists()) existingWas.push(wRef);
+      }
+
+      if (
+        lockRef &&
+        lockSnap?.exists() &&
+        lockSnap.data()?.appointmentId === appointmentId
+      ) {
+        tx.delete(lockRef);
       }
 
       existingCalls.forEach((cRef) => {
@@ -799,7 +944,7 @@ export async function restoreAppointmentFs(appointmentId) {
       );
       const lockRef = doc(db, 'slotLocks', lockId);
       const lockSnap = await tx.get(lockRef);
-      if (lockSnap.exists()) {
+      if (lockSnap.exists() && lockSnap.data()?.appointmentId !== appointmentId) {
         throw new Error(
           `Slot ${data.timeSlot} on ${data.appointmentDate} is now occupied. Please use Rebook instead.`
         );
@@ -828,7 +973,9 @@ export async function restoreAppointmentFs(appointmentId) {
       }
 
       restoredStatus =
-        data.previousStatus && data.previousStatus !== 'Cancelled'
+        data.previousStatus &&
+        data.previousStatus !== 'Cancelled' &&
+        data.previousStatus !== 'No-Show'
           ? data.previousStatus
           : 'Confirmed';
 
@@ -890,8 +1037,11 @@ export async function rebookAppointmentFs(
   if (!doctor?._id && !doctor?.uid) {
     return { ok: false, error: 'Please select an active doctor.' };
   }
-  if (!appointmentDate || !timeSlot) {
-    return { ok: false, error: 'New date and time slot are required.' };
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(String(appointmentDate || '')) ||
+    !/^\d{2}:\d{2}$/.test(String(timeSlot || ''))
+  ) {
+    return { ok: false, error: 'Valid new date and time slot are required.' };
   }
   if (isSlotInPastFs(appointmentDate, timeSlot)) {
     return {
@@ -916,8 +1066,24 @@ export async function rebookAppointmentFs(
       }
       const current = snap.data();
 
+      const oldLockId =
+        current.slotLockId ||
+        buildSlotLockId(
+          current.doctorUid || current.doctorId?._id,
+          current.appointmentDate,
+          current.timeSlot
+        );
+      const oldLockRef =
+        oldLockId && oldLockId !== newLockId
+          ? doc(db, 'slotLocks', oldLockId)
+          : null;
+
       const lockSnap = await tx.get(newLockRef);
-      if (lockSnap.exists()) {
+      const oldLockSnap = oldLockRef ? await tx.get(oldLockRef) : null;
+      if (
+        lockSnap.exists() &&
+        lockSnap.data()?.appointmentId !== appointmentId
+      ) {
         throw new Error(
           `Slot ${timeSlot} on ${appointmentDate} is already booked. Please choose another available slot.`
         );
@@ -976,6 +1142,14 @@ export async function rebookAppointmentFs(
             : 'UPI'
           : '';
 
+      if (
+        oldLockRef &&
+        oldLockSnap?.exists() &&
+        oldLockSnap.data()?.appointmentId === appointmentId
+      ) {
+        tx.delete(oldLockRef);
+      }
+
       tx.set(
         counterRef,
         { lastAppointmentSeq: nextAptSeq, updatedAt: nowIso },
@@ -1020,8 +1194,7 @@ export async function rebookAppointmentFs(
         slotLockId: newLockId,
         rebookedFrom: `${current.appointmentDate} ${current.timeSlot}`,
         bookedBy: bookedBy || current.bookedBy || 'Front Desk',
-        notes: `Rebooked from cancelled ${current.appointmentNumber || ''} (${current.appointmentDate} ${current.timeSlot})`,
-        createdAt: nowIso,
+        notes: `Rebooked from ${String(current.status || 'cancelled').toLowerCase()} ${current.appointmentNumber || ''} (${current.appointmentDate} ${current.timeSlot})`,
         updatedAt: nowIso,
       });
     });
@@ -1040,49 +1213,65 @@ export async function rebookAppointmentFs(
 // ============================================================================
 
 export async function createManualCallFs(fields = {}) {
-  const callRef = doc(collection(db, 'calls'));
-  const nowIso = new Date().toISOString();
-  const phone = String(fields.callerPhone || '').trim();
-  const record = {
-    _id: callRef.id,
-    patientUid: fields.patientId?._id || null,
-    patientId: fields.patientId || null,
-    callerName: String(fields.callerName || 'Unknown Caller').trim(),
-    callerPhone: phone,
-    phoneLast10: last10DigitsFs(phone),
-    callType: fields.callType === 'Outgoing' ? 'Outgoing' : 'Incoming',
-    callDateTime: fields.callDateTime || nowIso,
-    appointmentGiven: Boolean(fields.appointmentGiven),
-    appointmentNumber: fields.appointmentNumber || null,
-    notes: String(fields.notes || '').trim(),
-    assignedTo: fields.assignedTo || null,
-    source: fields.source || 'Manual',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  await setDoc(callRef, record);
-  return { ok: true, call: record };
+  try {
+    const callRef = doc(collection(db, 'calls'));
+    const nowIso = new Date().toISOString();
+    const phone = String(fields.callerPhone || '').trim();
+    const record = {
+      _id: callRef.id,
+      patientUid: fields.patientId?._id || null,
+      patientId: fields.patientId || null,
+      callerName: String(fields.callerName || 'Unknown Caller').trim(),
+      callerPhone: phone,
+      phoneLast10: last10DigitsFs(phone),
+      callType: fields.callType === 'Outgoing' ? 'Outgoing' : 'Incoming',
+      callDateTime: fields.callDateTime || nowIso,
+      appointmentGiven: Boolean(fields.appointmentGiven),
+      appointmentNumber: fields.appointmentNumber || null,
+      notes: String(fields.notes || '').trim(),
+      assignedTo: fields.assignedTo || null,
+      source: fields.source || 'Manual',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await setDoc(callRef, record);
+    return { ok: true, call: record };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to log call.' };
+  }
 }
 
 export async function updateCallFs(callId, updates = {}) {
-  await updateDoc(doc(db, 'calls', callId), {
-    ...updates,
-    updatedAt: new Date().toISOString(),
-  });
-  return { ok: true };
+  try {
+    await updateDoc(doc(db, 'calls', callId), {
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to update call record.' };
+  }
 }
 
 export async function deleteCallFs(callId) {
-  await deleteDoc(doc(db, 'calls', callId));
-  return { ok: true };
+  try {
+    await deleteDoc(doc(db, 'calls', callId));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to delete call record.' };
+  }
 }
 
 export async function updateWhatsAppMessageFs(msgId, updates = {}) {
-  await updateDoc(doc(db, 'whatsappMessages', msgId), {
-    ...updates,
-    updatedAt: new Date().toISOString(),
-  });
-  return { ok: true };
+  try {
+    await updateDoc(doc(db, 'whatsappMessages', msgId), {
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to update WhatsApp message.' };
+  }
 }
 
 // ============================================================================
@@ -1090,15 +1279,19 @@ export async function updateWhatsAppMessageFs(msgId, updates = {}) {
 // ============================================================================
 
 export async function updateClinicSettingsFs(updates = {}) {
-  await setDoc(
-    doc(db, 'settings', 'clinic'),
-    {
-      ...updates,
-      updatedAt: new Date().toISOString(),
-    },
-    { merge: true }
-  );
-  return { ok: true };
+  try {
+    await setDoc(
+      doc(db, 'settings', 'clinic'),
+      {
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to save clinic settings.' };
+  }
 }
 
 export async function callManageStaffApi(action, payload = {}) {

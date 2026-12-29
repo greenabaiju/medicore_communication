@@ -24,9 +24,9 @@ export function Modal({ open = false, onClose, title, subtitle, children, maxWid
       }}
     >
       <div
-        className={`w-full ${maxWidth} bg-white rounded-2xl border border-[#DCEDEC] shadow-xl overflow-hidden`}
+        className={`w-full ${maxWidth} max-h-[90dvh] flex flex-col bg-white rounded-2xl border border-[#DCEDEC] shadow-xl overflow-hidden`}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#DCEDEC]">
+        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#DCEDEC] shrink-0">
           <div>
             <h3 className="text-base font-semibold text-[#17343D]">{title}</h3>
             {subtitle && <p className="text-xs text-[#62777D] mt-0.5">{subtitle}</p>}
@@ -40,7 +40,7 @@ export function Modal({ open = false, onClose, title, subtitle, children, maxWid
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-6 max-h-[80vh] overflow-y-auto">{children}</div>
+        <div className="p-6 flex-1 min-h-0 overflow-y-auto">{children}</div>
       </div>
     </div>
   );

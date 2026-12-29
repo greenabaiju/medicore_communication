@@ -613,11 +613,14 @@ export function CalendarPage() {
                     <button
                       key={slot}
                       type="button"
-                      onClick={() =>
-                        navigate(
-                          `/appointments?date=${encodeURIComponent(selectedDate)}&slot=${encodeURIComponent(slot)}`
-                        )
-                      }
+                      onClick={() => {
+                        const params = new URLSearchParams({
+                          date: selectedDate,
+                          slot,
+                        });
+                        if (doctorFilter) params.set('doctorId', doctorFilter);
+                        navigate(`/appointments?${params.toString()}`);
+                      }}
                       className="px-3 py-2 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#17343D] flex items-center justify-between transition-colors tabular-nums cursor-pointer"
                     >
                       <span>{formatTime12h(slot)}</span>

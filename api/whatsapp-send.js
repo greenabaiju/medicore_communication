@@ -47,7 +47,6 @@ async function isWithin24hWindow(db, phoneLast10) {
   const snap = await db
     .collection('whatsappMessages')
     .where('phoneLast10', '==', phoneLast10)
-    .limit(50)
     .get();
 
   let latestIncomingMs = 0;
@@ -173,12 +172,20 @@ async function postToTwilioWhatsApp({ toDigits, bodyText }) {
   }
 
   // 2. Twilio Free Trial accounts require ContentSid (HX...) instead of raw Body
+  if (direct.data?.code === 63016) {
+    const err = new Error(
+      'The 24-hour WhatsApp reply window has expired for this patient.'
+    );
+    err.status = 400;
+    err.code = 'WINDOW_CLOSED';
+    throw err;
+  }
+
   const msgLower = String(direct.data?.message || '').toLowerCase();
   const needsContentSid =
     msgLower.includes('contentsid') ||
     direct.data?.code === 21654 ||
-    direct.data?.code === 92005 ||
-    direct.data?.code === 63016;
+    direct.data?.code === 92005;
 
   if (needsContentSid) {
     const cleanSingleLine = String(bodyText || '')
@@ -187,51 +194,36 @@ async function postToTwilioWhatsApp({ toDigits, bodyText }) {
       .slice(0, 900);
 
     const explicitSid = String(process.env.TWILIO_CONTENT_SID || '').trim();
-    const { sid: autoSid, existingContents } = explicitSid
-      ? { sid: explicitSid, existingContents: [] }
+    const { sid: autoSid } = explicitSid
+      ? { sid: explicitSid }
       : await fetchOrCreateTwilioTextContentSid(authHeader);
 
     let lastFallbackErr = '';
     if (autoSid) {
-      const contentAttempt = await sendTwilioForm(endpoint, authHeader, {
-        From: fromAddr,
-        To: toAddr,
-        ContentSid: autoSid,
-        ContentVariables: JSON.stringify({ 1: cleanSingleLine }),
-      });
-      if (contentAttempt.ok) {
-        return {
-          metaMessageId: contentAttempt.data?.sid || `tw_${Date.now()}`,
-          raw: contentAttempt.data,
-        };
-      }
-      lastFallbackErr = contentAttempt.data?.message || '';
-    }
-
-    // 3. Fallback to any pre-approved Content Template already on the Twilio trial account
-    for (const tpl of existingContents) {
-      if (!tpl?.sid || tpl.sid === autoSid) continue;
-      const varKeys = Object.keys(tpl.variables || {});
-      const payload = {
-        From: fromAddr,
-        To: toAddr,
-        ContentSid: tpl.sid,
-      };
-      if (varKeys.length > 0) {
-        const mappedVars = {};
-        varKeys.forEach((k, idx) => {
-          mappedVars[k] = idx === 0 ? cleanSingleLine : String(tpl.variables[k] || 'Confirmed');
+      const varPayloads = [
+        { ContentVariables: JSON.stringify({ 1: cleanSingleLine }) },
+        {
+          ContentVariables: JSON.stringify({
+            1: cleanSingleLine.slice(0, 120),
+            2: "Dr. Babu's Clinic",
+          }),
+        },
+      ];
+      for (const extra of varPayloads) {
+        const contentAttempt = await sendTwilioForm(endpoint, authHeader, {
+          From: fromAddr,
+          To: toAddr,
+          ContentSid: autoSid,
+          ...extra,
         });
-        payload.ContentVariables = JSON.stringify(mappedVars);
+        if (contentAttempt.ok) {
+          return {
+            metaMessageId: contentAttempt.data?.sid || `tw_${Date.now()}`,
+            raw: contentAttempt.data,
+          };
+        }
+        lastFallbackErr = contentAttempt.data?.message || lastFallbackErr;
       }
-      const fallbackAttempt = await sendTwilioForm(endpoint, authHeader, payload);
-      if (fallbackAttempt.ok) {
-        return {
-          metaMessageId: fallbackAttempt.data?.sid || `tw_${Date.now()}`,
-          raw: fallbackAttempt.data,
-        };
-      }
-      lastFallbackErr = fallbackAttempt.data?.message || lastFallbackErr;
     }
 
     if (lastFallbackErr) {
@@ -359,6 +351,42 @@ function mapTwilioStatus(raw = '') {
   return '';
 }
 
+const DELIVERY_RANK = { sent: 1, delivered: 2, read: 3, failed: 4 };
+
+function shouldAdvanceDeliveryStatus(cur, next) {
+  if (!next) return false;
+  const c = DELIVERY_RANK[String(cur || '').toLowerCase()] || 0;
+  const n = DELIVERY_RANK[String(next || '').toLowerCase()] || 0;
+  if (c === DELIVERY_RANK.failed) return false;
+  return n > c;
+}
+
+async function fetchTwilioMediaMeta(accountSid, sid, docId, authHeader) {
+  try {
+    const resp = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages/${encodeURIComponent(sid)}/Media.json`,
+      { headers: { Authorization: `Basic ${authHeader}` } }
+    );
+    if (!resp.ok) return {};
+    const data = await resp.json().catch(() => ({}));
+    const first = Array.isArray(data?.media_list) ? data.media_list[0] : null;
+    if (!first?.sid) return {};
+    const mime = String(first.content_type || 'application/octet-stream');
+    const isImage = mime.startsWith('image/');
+    const isAudio = mime.startsWith('audio/');
+    const isVideo = mime.startsWith('video/');
+    return {
+      mediaId: `twilio_${docId}`,
+      mediaUrl: `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages/${sid}/Media/${first.sid}`,
+      mediaType: isImage ? 'image' : isAudio ? 'audio' : isVideo ? 'video' : 'document',
+      mediaMimeType: mime,
+      mediaFilename: isImage ? '' : `attachment.${mime.split('/')[1] || 'file'}`,
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function syncTwilioMessagesToFirestore(db) {
   const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
   const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
@@ -412,6 +440,10 @@ async function syncTwilioMessagesToFirestore(db) {
       const { date, time, receivedAt } = formatDateToIST(
         m.date_sent || m.date_created
       );
+      const mediaMeta =
+        Number(m.num_media || 0) > 0
+          ? await fetchTwilioMediaMeta(accountSid, sid, docId, authHeader)
+          : {};
 
       await docRef.set({
         id: docId,
@@ -422,7 +454,14 @@ async function syncTwilioMessagesToFirestore(db) {
         patientName: matchedPatient?.name || formatPhoneDisplay(fromDigits),
         phone: matchedPatient?.phone || formatPhoneDisplay(fromDigits),
         phoneLast10: last10Digits(fromDigits),
-        message: bodyText || '[WhatsApp message received]',
+        message:
+          bodyText ||
+          (mediaMeta.mediaType === 'image'
+            ? '[Photo attached]'
+            : mediaMeta.mediaId
+              ? `[Attachment: ${mediaMeta.mediaFilename || 'file'}]`
+              : '[WhatsApp message received]'),
+        ...mediaMeta,
         type: 'Incoming',
         date,
         time,
@@ -440,7 +479,10 @@ async function syncTwilioMessagesToFirestore(db) {
     const mapped = mapTwilioStatus(m.status);
     if (mapped) {
       const existing = await docRef.get();
-      if (existing.exists && existing.data()?.deliveryStatus !== mapped) {
+      if (
+        existing.exists &&
+        shouldAdvanceDeliveryStatus(existing.data()?.deliveryStatus, mapped)
+      ) {
         await docRef.set(
           {
             deliveryStatus: mapped,
@@ -753,18 +795,17 @@ export default async function handler(req, res) {
         appointmentNumber,
       });
 
-      if (body.appointmentId) {
-        await db
-          .collection('appointments')
-          .doc(String(body.appointmentId))
-          .set(
-            {
-              lastWhatsappSentAt: new Date().toISOString(),
-              lastWhatsappMode: deliveryMode,
-              lastWhatsappMessageId: record.id,
-            },
-            { merge: true }
-          );
+      const cleanAptId = String(body.appointmentId || '').trim();
+      if (cleanAptId && /^[a-zA-Z0-9_-]+$/.test(cleanAptId)) {
+        const aptRef = db.collection('appointments').doc(cleanAptId);
+        const aptSnap = await aptRef.get();
+        if (aptSnap.exists) {
+          await aptRef.update({
+            lastWhatsappSentAt: new Date().toISOString(),
+            lastWhatsappMode: deliveryMode,
+            lastWhatsappMessageId: record.id,
+          });
+        }
       }
 
       return sendJson(res, 200, {

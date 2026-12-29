@@ -39,7 +39,16 @@ export function WhatsAppEnquiries() {
   const [statusFilter, setStatusFilter] = useState('All Statuses');
   const [toggleBookingTarget, setToggleBookingTarget] = useState(null);
   const [expandedMsgIds, setExpandedMsgIds] = useState({});
-  const [chatTarget, setChatTarget] = useState(null);
+  const [chatTargetId, setChatTargetId] = useState(null);
+  const [savingToggle, setSavingToggle] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  const activeChatMessage = useMemo(() => {
+    if (!chatTargetId) return null;
+    return (
+      (allWhatsappMessages || []).find((m) => m.id === chatTargetId) || null
+    );
+  }, [allWhatsappMessages, chatTargetId]);
 
   // Live sync for Twilio Sandbox / Trial (auto-stops if Meta provider is active)
   useEffect(() => {
@@ -78,17 +87,30 @@ export function WhatsAppEnquiries() {
   };
 
   const handleConfirmToggleAppointmentBooked = async () => {
-    if (!toggleBookingTarget) return;
-    const msg = toggleBookingTarget;
-    const nextValue = !msg.appointmentBooked;
-    await updateWhatsAppMessageFs(msg.id, {
-      appointmentBooked: nextValue,
-      appointmentNumber: nextValue ? msg.appointmentNumber || null : null,
-    });
-    setToggleBookingTarget(null);
+    if (!toggleBookingTarget || savingToggle) return;
+    setSavingToggle(true);
+    setActionError('');
+    try {
+      const msg = toggleBookingTarget;
+      const nextValue = !msg.appointmentBooked;
+      const res = await updateWhatsAppMessageFs(msg.id, {
+        appointmentBooked: nextValue,
+        appointmentNumber: nextValue ? msg.appointmentNumber || null : null,
+      });
+      if (!res?.ok) {
+        setActionError(res?.error || 'Could not update booking status.');
+        return;
+      }
+      setToggleBookingTarget(null);
+    } catch (err) {
+      setActionError(err?.message || 'Could not update booking status.');
+    } finally {
+      setSavingToggle(false);
+    }
   };
 
   const handleBookFromWhatsApp = async (msg) => {
+    setActionError('');
     const existingPatient = (allPatients || []).find(
       (p) =>
         (msg.patientId && p._id === msg.patientId) ||
@@ -98,12 +120,16 @@ export function WhatsAppEnquiries() {
 
     if (existingPatient) {
       if (msg.patientId !== existingPatient._id) {
-        await updateWhatsAppMessageFs(msg.id, {
-          patientId: existingPatient._id,
-          patientCode: existingPatient.patientCode,
-          patientName: existingPatient.name,
-          phone: existingPatient.phone,
-        });
+        try {
+          await updateWhatsAppMessageFs(msg.id, {
+            patientId: existingPatient._id,
+            patientCode: existingPatient.patientCode,
+            patientName: existingPatient.name,
+            phone: existingPatient.phone,
+          });
+        } catch {
+          // Non-blocking link sync before navigating to booking form
+        }
       }
       navigate(
         `/appointments?patientId=${encodeURIComponent(existingPatient._id)}&source=WhatsApp&refId=${encodeURIComponent(msg.id)}`
@@ -118,12 +144,16 @@ export function WhatsAppEnquiries() {
 
   const filteredMessages = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
     return messages.filter((item) => {
       if (statusFilter === 'Booked' && !item.appointmentBooked) return false;
       if (statusFilter === 'Not Booked' && item.appointmentBooked) return false;
       if (dateFilter && item.date !== dateFilter) return false;
       if (q) {
-        const matchesPhone = String(item.phone || '').toLowerCase().includes(q);
+        const phoneStr = String(item.phone || '');
+        const matchesPhone =
+          phoneStr.toLowerCase().includes(q) ||
+          (qDigits.length >= 4 && phoneStr.replace(/\D/g, '').includes(qDigits));
         const matchesName = String(item.patientName || '').toLowerCase().includes(q);
         const matchesId = String(item.id || '').toLowerCase().includes(q);
         if (!matchesPhone && !matchesName && !matchesId) return false;
@@ -190,6 +220,11 @@ export function WhatsAppEnquiries() {
 
       {/* Filters & Full-Width Incoming WhatsApp Message Table */}
       <div className="hospital-card p-5 space-y-4">
+        {actionError && (
+          <div className="px-4 py-2.5 rounded-xl bg-[#FDECEC] border border-[#F6C8C8] text-xs font-medium text-[#A83838]">
+            {actionError}
+          </div>
+        )}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
             <Search className="h-4 w-4 text-[#075B5B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -197,7 +232,7 @@ export function WhatsAppEnquiries() {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search phone number, patient name, or ID..."
+              placeholder="Search phone number or patient name..."
               className="w-full pl-9 pr-3 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:bg-white focus:border-[#159A9A] focus:ring-2 focus:ring-[#DDF3F2] transition-colors"
             />
           </div>
@@ -226,10 +261,9 @@ export function WhatsAppEnquiries() {
 
         {/* Full-Width Message Records Table */}
         <div className="overflow-x-auto -mx-5 px-5">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[680px] text-left border-collapse">
             <thead>
               <tr className="border-y border-[#DCEDEC] bg-[#F1FAF9] text-[11px] font-semibold uppercase tracking-wider text-[#62777D]">
-                <th className="py-3 px-3">Message ID</th>
                 <th className="py-3 px-3">Patient</th>
                 <th className="py-3 px-3">Incoming Message</th>
                 <th className="py-3 px-3">Date &amp; Time</th>
@@ -239,7 +273,7 @@ export function WhatsAppEnquiries() {
             <tbody className="divide-y divide-[#DCEDEC] text-sm">
               {filteredMessages.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-xs text-[#62777D]">
+                  <td colSpan={4} className="py-10 text-center text-xs text-[#62777D]">
                     No incoming WhatsApp messages match the selected filters.
                   </td>
                 </tr>
@@ -249,11 +283,6 @@ export function WhatsAppEnquiries() {
                     key={msg.id}
                     className="hover:bg-[#F1FAF9] transition-colors"
                   >
-                    <td className="py-3.5 px-3 whitespace-nowrap">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#F1FAF9] border border-[#DCEDEC] text-xs font-mono font-medium text-[#075B5B]">
-                        {msg.id}
-                      </span>
-                    </td>
                     <td className="py-3.5 px-3 whitespace-nowrap">
                       <div className="flex items-center gap-3">
                         <div className="h-8 w-8 rounded-full bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] text-xs font-semibold flex items-center justify-center shrink-0">
@@ -339,7 +368,7 @@ export function WhatsAppEnquiries() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => setChatTarget(msg)}
+                          onClick={() => setChatTargetId(msg.id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#BCE3E1] bg-[#E8F6F5] hover:bg-[#159A9A] hover:border-[#159A9A] hover:text-white text-[#075B5B] text-xs font-semibold transition-colors cursor-pointer"
                         >
                           <Reply className="h-3.5 w-3.5" />
@@ -367,11 +396,11 @@ export function WhatsAppEnquiries() {
 
       {/* 2-Way WhatsApp Slide-Over Chat Drawer */}
       <WhatsAppChatDrawer
-        open={Boolean(chatTarget)}
-        activeMessage={chatTarget}
+        open={Boolean(activeChatMessage)}
+        activeMessage={activeChatMessage}
         allMessages={allWhatsappMessages}
         clinicSettings={clinicSettings}
-        onClose={() => setChatTarget(null)}
+        onClose={() => setChatTargetId(null)}
         onBookAppointment={handleBookFromWhatsApp}
       />
 
@@ -386,7 +415,7 @@ export function WhatsAppEnquiries() {
         }
         subtitle={
           toggleBookingTarget
-            ? `${toggleBookingTarget.patientName} (${toggleBookingTarget.id})`
+            ? `${toggleBookingTarget.patientName} (${toggleBookingTarget.phone})`
             : ''
         }
       >

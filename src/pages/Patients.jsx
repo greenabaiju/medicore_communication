@@ -142,10 +142,10 @@ export function Patients() {
     return map;
   }, [allPatients, allAppointments]);
 
-  const selectedPatient = useMemo(
-    () => patients.find((p) => p._id === selectedPatientId) || patients[0] || null,
-    [patients, selectedPatientId]
-  );
+  const selectedPatient = useMemo(() => {
+    if (!selectedPatientId) return null;
+    return (allPatients || []).find((p) => p._id === selectedPatientId) || null;
+  }, [allPatients, selectedPatientId]);
 
   const selectedPatientVisitSummary = selectedPatient
     ? visitSummaryByPatientId[selectedPatient._id] ||
@@ -235,6 +235,8 @@ export function Patients() {
         setSelectedPatientId(null);
       }
       setActionBanner(`Removed patient record for ${removedName}.`);
+    } catch (err) {
+      setDeleteError(err?.message || 'Could not remove patient record.');
     } finally {
       setDeletingPatient(false);
     }
@@ -287,6 +289,8 @@ export function Patients() {
         );
       }
       setModalOpen(false);
+    } catch (err) {
+      setModalError(err?.message || 'Failed to save patient details.');
     } finally {
       setSavingPatient(false);
     }
@@ -352,7 +356,7 @@ export function Patients() {
       {/* Patient Directory Table */}
       <div className="hospital-card p-5">
         <div className="overflow-x-auto -mx-5 px-5">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[780px] text-left border-collapse">
             <thead>
               <tr className="border-y border-[#DCEDEC] bg-[#F1FAF9] text-[11px] font-semibold uppercase tracking-wider text-[#62777D]">
                 <th className="py-3 px-3">Patient Name</th>

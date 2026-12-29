@@ -29,6 +29,7 @@ export function CrmProvider({ children }) {
   const [allWhatsappMessages, setAllWhatsappMessages] = useState([]);
   const [clinicSettings, setClinicSettings] = useState(DEFAULT_CLINIC_SETTINGS);
   const [dataReady, setDataReady] = useState(false);
+  const [dataError, setDataError] = useState(null);
 
   useEffect(() => {
     const unsub = subscribeStaffSession((nextState) => {
@@ -60,26 +61,39 @@ export function CrmProvider({ children }) {
       }
     };
 
-    const unsubStaff = onSnapshot(collection(db, 'staff'), (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, _id: d.id, uid: d.id, ...d.data() }))
-        .sort((a, b) =>
-          String(a.employeeId || '').localeCompare(String(b.employeeId || ''))
-        );
-      setStaffAccounts(list);
-      markLoaded('staff');
-    });
+    const handleSnapError = (key) => (err) => {
+      setDataError(err?.message || `Failed to sync ${key}.`);
+      markLoaded(key);
+    };
 
-    const unsubPatients = onSnapshot(collection(db, 'patients'), (snap) => {
-      const list = snap.docs
-        .map((d) => ({ _id: d.id, ...d.data() }))
-        .filter((p) => p.isArchived !== true)
-        .sort((a, b) =>
-          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
-        );
-      setPatients(list);
-      markLoaded('patients');
-    });
+    const unsubStaff = onSnapshot(
+      collection(db, 'staff'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, _id: d.id, uid: d.id, ...d.data() }))
+          .sort((a, b) =>
+            String(a.employeeId || '').localeCompare(String(b.employeeId || ''))
+          );
+        setStaffAccounts(list);
+        markLoaded('staff');
+      },
+      handleSnapError('staff')
+    );
+
+    const unsubPatients = onSnapshot(
+      collection(db, 'patients'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ _id: d.id, ...d.data() }))
+          .filter((p) => p.isArchived !== true)
+          .sort((a, b) =>
+            String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+          );
+        setPatients(list);
+        markLoaded('patients');
+      },
+      handleSnapError('patients')
+    );
 
     const unsubAppointments = onSnapshot(
       collection(db, 'appointments'),
@@ -93,39 +107,52 @@ export function CrmProvider({ children }) {
           );
         setAppointments(list);
         markLoaded('appointments');
-      }
+      },
+      handleSnapError('appointments')
     );
 
-    const unsubCalls = onSnapshot(collection(db, 'calls'), (snap) => {
-      const list = snap.docs
-        .map((d) => ({ _id: d.id, ...d.data() }))
-        .sort((a, b) =>
-          String(b.callDateTime || '').localeCompare(
-            String(a.callDateTime || '')
-          )
-        );
-      setCalls(list);
-      markLoaded('calls');
-    });
+    const unsubCalls = onSnapshot(
+      collection(db, 'calls'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ _id: d.id, ...d.data() }))
+          .sort((a, b) =>
+            String(b.callDateTime || '').localeCompare(
+              String(a.callDateTime || '')
+            )
+          );
+        setCalls(list);
+        markLoaded('calls');
+      },
+      handleSnapError('calls')
+    );
 
-    const unsubWa = onSnapshot(collection(db, 'whatsappMessages'), (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .sort((a, b) =>
-          String(b.receivedAt || b.date || '').localeCompare(
-            String(a.receivedAt || a.date || '')
-          )
-        );
-      setAllWhatsappMessages(list);
-      markLoaded('wa');
-    });
+    const unsubWa = onSnapshot(
+      collection(db, 'whatsappMessages'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) =>
+            String(b.receivedAt || b.date || '').localeCompare(
+              String(a.receivedAt || a.date || '')
+            )
+          );
+        setAllWhatsappMessages(list);
+        markLoaded('wa');
+      },
+      handleSnapError('wa')
+    );
 
-    const unsubSettings = onSnapshot(doc(db, 'settings', 'clinic'), (snap) => {
-      if (snap.exists()) {
-        setClinicSettings({ ...DEFAULT_CLINIC_SETTINGS, ...snap.data() });
-      }
-      markLoaded('settings');
-    });
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'clinic'),
+      (snap) => {
+        if (snap.exists()) {
+          setClinicSettings({ ...DEFAULT_CLINIC_SETTINGS, ...snap.data() });
+        }
+        markLoaded('settings');
+      },
+      handleSnapError('settings')
+    );
 
     return () => {
       unsubStaff();
@@ -134,6 +161,14 @@ export function CrmProvider({ children }) {
       unsubCalls();
       unsubWa();
       unsubSettings();
+      setDataReady(false);
+      setDataError(null);
+      setStaffAccounts([]);
+      setPatients([]);
+      setAppointments([]);
+      setCalls([]);
+      setAllWhatsappMessages([]);
+      setClinicSettings(DEFAULT_CLINIC_SETTINGS);
     };
   }, [currentUserUid]);
 
@@ -158,6 +193,7 @@ export function CrmProvider({ children }) {
       isFirebaseConfigured,
       authLoading: authState.loading,
       authError: authState.error,
+      dataError: currentUserUid ? dataError : null,
       user: authState.user,
       dataReady: currentUserUid ? dataReady : false,
       staffAccounts: currentUserUid ? staffAccounts : [],
@@ -168,11 +204,12 @@ export function CrmProvider({ children }) {
       calls: currentUserUid ? calls : [],
       whatsappMessages: currentUserUid ? whatsappMessages : [],
       allWhatsappMessages: currentUserUid ? allWhatsappMessages : [],
-      clinicSettings,
+      clinicSettings: currentUserUid ? clinicSettings : DEFAULT_CLINIC_SETTINGS,
     }),
     [
       authState.loading,
       authState.error,
+      dataError,
       authState.user,
       currentUserUid,
       dataReady,

@@ -42,37 +42,19 @@ function LoginPage() {
     }
   }, [authLoading, user, navigate]);
 
-  // Lock document scroll while on the login screen (prevents mobile rubber-band & address-bar scroll)
+  // Keep overscroll clean while allowing vertical scroll on short/landscape viewports
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
-    const prevHtmlOverflow = html.style.overflow;
-    const prevBodyOverflow = body.style.overflow;
     const prevHtmlOverscroll = html.style.overscrollBehavior;
     const prevBodyOverscroll = body.style.overscrollBehavior;
-    const prevBodyPosition = body.style.position;
-    const prevBodyInset = body.style.inset;
-    const prevBodyWidth = body.style.width;
-    const prevBodyHeight = body.style.height;
 
-    html.style.overflow = "hidden";
-    body.style.overflow = "hidden";
     html.style.overscrollBehavior = "none";
     body.style.overscrollBehavior = "none";
-    body.style.position = "fixed";
-    body.style.inset = "0";
-    body.style.width = "100%";
-    body.style.height = "100%";
 
     return () => {
-      html.style.overflow = prevHtmlOverflow;
-      body.style.overflow = prevBodyOverflow;
       html.style.overscrollBehavior = prevHtmlOverscroll;
       body.style.overscrollBehavior = prevBodyOverscroll;
-      body.style.position = prevBodyPosition;
-      body.style.inset = prevBodyInset;
-      body.style.width = prevBodyWidth;
-      body.style.height = prevBodyHeight;
     };
   }, []);
 
@@ -110,7 +92,7 @@ function LoginPage() {
   };
 
   return (
-    <div className="fixed inset-0 h-dvh w-full flex items-center justify-center overflow-hidden overscroll-none touch-none bg-[#0A3940] px-4 py-2 sm:py-4">
+    <div className="fixed inset-0 min-h-dvh w-full flex flex-col overflow-y-auto overscroll-contain bg-[#0A3940] px-4 py-4">
 
       {/* Background Video */}
       <video
@@ -119,17 +101,17 @@ function LoginPage() {
         loop
         playsInline
         preload="metadata"
-        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+        className="fixed inset-0 w-full h-full object-cover pointer-events-none"
       >
         <source src="/videos/bg.mp4" type="video/mp4" />
       </video>
 
       {/* Dark Teal Overlay */}
-      <div className="absolute inset-0 bg-[#07313A]/60 pointer-events-none" />
-      <div className="absolute inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70 pointer-events-none" />
+      <div className="fixed inset-0 bg-[#07313A]/60 pointer-events-none" />
+      <div className="fixed inset-0 bg-gradient-to-br from-[#159A9A]/25 via-[#0B4248]/20 to-[#062D35]/70 pointer-events-none" />
 
       {/* Main Content */}
-      <div className="relative z-10 w-full max-w-5xl mx-auto touch-auto">
+      <div className="relative z-10 w-full max-w-5xl mx-auto my-auto py-2">
 
         {/* Brand */}
         <div className="text-center mb-3.5 sm:mb-6">

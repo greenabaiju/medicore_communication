@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
 
+function safeStringsEqual(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
-  if (!appSecret) return true;
+  if (!appSecret) return false;
   if (!signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
   const expected =
     'sha256=' +
@@ -9,10 +17,60 @@ function verifyMetaSignature(rawBodyBuffer, signatureHeader, appSecret) {
       .createHmac('sha256', appSecret)
       .update(rawBodyBuffer)
       .digest('hex');
-  const expectedBuf = Buffer.from(expected, 'utf8');
-  const providedBuf = Buffer.from(signatureHeader, 'utf8');
-  if (expectedBuf.length !== providedBuf.length) return false;
-  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+  return safeStringsEqual(expected, signatureHeader);
+}
+
+function verifyTwilioSignature(req, formParams, authToken) {
+  if (!authToken) return false;
+  const providedSig = String(req.headers?.['x-twilio-signature'] || '').trim();
+  if (!providedSig) return false;
+
+  const proto = String(req.headers?.['x-forwarded-proto'] || 'https')
+    .split(',')[0]
+    .trim();
+  const host = String(
+    req.headers?.['x-forwarded-host'] || req.headers?.host || ''
+  )
+    .split(',')[0]
+    .trim();
+  if (!host) return false;
+
+  const baseUrl = `${proto}://${host}${req.url || ''}`;
+  const keys = Object.keys(formParams || {}).sort();
+  let dataStr = baseUrl;
+  for (const key of keys) {
+    dataStr += key + String(formParams[key] ?? '');
+  }
+
+  const expectedSig = crypto
+    .createHmac('sha1', authToken)
+    .update(Buffer.from(dataStr, 'utf8'))
+    .digest('base64');
+  return safeStringsEqual(expectedSig, providedSig);
+}
+
+const DELIVERY_RANK = {
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  failed: 4,
+};
+
+function shouldAdvanceDeliveryStatus(currentStatus, nextStatus) {
+  if (!nextStatus) return false;
+  const curRank = DELIVERY_RANK[String(currentStatus || '').toLowerCase()] || 0;
+  const nextRank = DELIVERY_RANK[String(nextStatus || '').toLowerCase()] || 0;
+  if (curRank === DELIVERY_RANK.failed) return false;
+  return nextRank > curRank;
+}
+
+function safeIsoFromUnixSeconds(unixSeconds) {
+  if (unixSeconds === undefined || unixSeconds === null || unixSeconds === '') {
+    return new Date().toISOString();
+  }
+  const n = Number(unixSeconds);
+  const d = Number.isFinite(n) ? new Date(n * 1000) : new Date();
+  return Number.isFinite(d.getTime()) ? d.toISOString() : new Date().toISOString();
 }
 
 function sendJsonQuick(res, status, payload) {
@@ -83,9 +141,12 @@ function extractMediaMeta(msg) {
 }
 
 function formatDateAndTimeIST(unixSeconds) {
-  const dateObj = unixSeconds
-    ? new Date(Number(unixSeconds) * 1000)
-    : new Date();
+  const numeric = Number(unixSeconds);
+  const candidate =
+    unixSeconds !== undefined && unixSeconds !== null && unixSeconds !== '' && Number.isFinite(numeric)
+      ? new Date(numeric * 1000)
+      : new Date();
+  const dateObj = Number.isFinite(candidate.getTime()) ? candidate : new Date();
   const istString = dateObj.toLocaleString('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -165,7 +226,11 @@ export default async function handler(req, res) {
     const challenge = url.searchParams.get('hub.challenge');
 
     const expectedToken = String(process.env.META_VERIFY_TOKEN || '').trim();
-    if (mode === 'subscribe' && expectedToken && token === expectedToken) {
+    if (
+      mode === 'subscribe' &&
+      expectedToken &&
+      safeStringsEqual(token || '', expectedToken)
+    ) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.end(challenge || '');
@@ -210,12 +275,18 @@ export default async function handler(req, res) {
 
     const form = parseFormBody(req, rawBody);
     const expectedAccountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
-    if (
-      expectedAccountSid &&
-      form.AccountSid &&
-      String(form.AccountSid).trim() !== expectedAccountSid
-    ) {
+    const twilioAuthToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+    if (!expectedAccountSid || !twilioAuthToken) {
+      return sendJson(res, 503, {
+        ok: false,
+        error: 'Twilio webhook credentials are not configured on the server.',
+      });
+    }
+    if (!form.AccountSid || !safeStringsEqual(String(form.AccountSid).trim(), expectedAccountSid)) {
       return sendJson(res, 401, { ok: false, error: 'Invalid Twilio AccountSid.' });
+    }
+    if (!verifyTwilioSignature(req, form, twilioAuthToken)) {
+      return sendJson(res, 401, { ok: false, error: 'Invalid Twilio signature.' });
     }
 
     const db = getAdminDb();
@@ -239,7 +310,10 @@ export default async function handler(req, res) {
         if (nextState) {
           const docRef = db.collection('whatsappMessages').doc(docId);
           const snap = await docRef.get();
-          if (snap.exists) {
+          if (
+            snap.exists &&
+            shouldAdvanceDeliveryStatus(snap.data()?.deliveryStatus, nextState)
+          ) {
             await docRef.set(
               {
                 deliveryStatus: nextState,
@@ -305,6 +379,13 @@ export default async function handler(req, res) {
   }
 
   // 3. Meta WhatsApp Cloud API Webhook (JSON + HMAC-SHA256)
+  if (String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase() === 'twilio') {
+    return sendJson(res, 403, {
+      ok: false,
+      error: 'Meta webhooks are disabled while WHATSAPP_PROVIDER is set to twilio.',
+    });
+  }
+
   let rawBody;
   try {
     rawBody = await readRawBody(req);
@@ -313,8 +394,14 @@ export default async function handler(req, res) {
   }
 
   const appSecret = String(process.env.META_APP_SECRET || '').trim();
+  if (!appSecret) {
+    return sendJson(res, 500, {
+      ok: false,
+      error: 'META_APP_SECRET is not configured on the server.',
+    });
+  }
   const sigHeader = req.headers?.['x-hub-signature-256'] || '';
-  if (appSecret && !verifyMetaSignature(rawBody, sigHeader, appSecret)) {
+  if (!verifyMetaSignature(rawBody, sigHeader, appSecret)) {
     return sendJson(res, 401, { ok: false, error: 'Invalid Meta signature.' });
   }
 
@@ -394,6 +481,9 @@ export default async function handler(req, res) {
           const docRef = db.collection('whatsappMessages').doc(docId);
           const snap = await docRef.get();
           if (!snap.exists) continue;
+          if (!shouldAdvanceDeliveryStatus(snap.data()?.deliveryStatus, nextState)) {
+            continue;
+          }
 
           const errInfo =
             Array.isArray(st.errors) && st.errors.length > 0
@@ -403,9 +493,7 @@ export default async function handler(req, res) {
           await docRef.set(
             {
               deliveryStatus: nextState,
-              deliveryUpdatedAt: st.timestamp
-                ? new Date(Number(st.timestamp) * 1000).toISOString()
-                : new Date().toISOString(),
+              deliveryUpdatedAt: safeIsoFromUnixSeconds(st.timestamp),
               ...(errInfo ? { deliveryError: errInfo } : {}),
             },
             { merge: true }

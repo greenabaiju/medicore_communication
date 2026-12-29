@@ -26,13 +26,47 @@ import { useCrm } from '../firebase/useCrm';
 
 const CHART_COLORS = ['#075B5B', '#159A9A', '#4BB5B4', '#8CD3D2', '#C9E9E8'];
 
-export function Dashboard() {
-  const { user, staffAccounts, calls, whatsappMessages, appointments } = useCrm();
-
+function LiveClinicClock() {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const timeLabel = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+  const fullDateLabel = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  return (
+    <div className="bg-white border border-[#DCEDEC] rounded-xl px-4 py-3 self-start sm:self-center shrink-0">
+      <p className="flex items-center gap-2 text-lg font-bold text-[#075B5B] tabular-nums">
+        <Clock size={16} className="text-[#159A9A]" /> {timeLabel}
+      </p>
+      <p className="text-xs text-[#62777D] mt-1">{fullDateLabel}</p>
+    </div>
+  );
+}
+
+export function Dashboard() {
+  const { user, staffAccounts, calls, whatsappMessages, appointments } = useCrm();
+
+  const [todayTick, setTodayTick] = useState(() => getTodayYmd());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const next = getTodayYmd();
+      setTodayTick((prev) => (prev === next ? prev : next));
+    }, 60000);
     return () => clearInterval(timer);
   }, []);
 
@@ -47,7 +81,7 @@ export function Dashboard() {
     return liveAccount?.name || user?.name || 'Clinic Staff';
   }, [staffAccounts, user]);
 
-  const todayYmd = getTodayYmd();
+  const todayYmd = todayTick;
 
   const scopedAppointments = useMemo(
     () => appointments || [],
@@ -71,6 +105,7 @@ export function Dashboard() {
       pendingAppointments: aptList.filter((a) => a.status === 'Pending').length,
       completedAppointments: aptList.filter((a) => a.status === 'Completed').length,
       cancelledAppointments: aptList.filter((a) => a.status === 'Cancelled').length,
+      noShowAppointments: aptList.filter((a) => a.status === 'No-Show').length,
       todayAppointmentsCount: aptList.filter(
         (a) =>
           a.appointmentDate === todayYmd &&
@@ -136,12 +171,17 @@ export function Dashboard() {
       });
     });
     (whatsappMessages || []).forEach((m) => {
+      const createdAt =
+        m.receivedAt ||
+        (m.date && /^\d{4}-\d{2}-\d{2}$/.test(m.date)
+          ? `${m.date}T09:00:00+05:30`
+          : '');
       items.push({
         id: `wa-${m.id}`,
         type: 'NEW_WHATSAPP_ENQUIRY',
         title: 'WhatsApp Enquiry',
         message: `${m.patientName || m.phone}: ${String(m.message || '').slice(0, 72)}`,
-        createdAt: m.receivedAt || m.date || '',
+        createdAt,
       });
     });
     return items
@@ -177,31 +217,19 @@ export function Dashboard() {
   );
 
   const calendarMeta = useMemo(() => {
-    const year = now.getFullYear();
-    const monthIndex = now.getMonth();
-    const todayDay = now.getDate();
+    const [year, monthNum, todayDay] = todayYmd.split('-').map(Number);
+    const monthIndex = (monthNum || 1) - 1;
+    const baseDate = new Date(year, monthIndex, todayDay || 1);
     const firstWeekday = new Date(year, monthIndex, 1).getDay();
     const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-    const monthLabel = now.toLocaleDateString('en-US', {
+    const monthLabel = baseDate.toLocaleDateString('en-US', {
       month: 'long',
       year: 'numeric',
     });
-    const fullDateLabel = now.toLocaleDateString('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
-    });
-    const shortTodayLabel = now.toLocaleDateString('en-US', {
+    const shortTodayLabel = baseDate.toLocaleDateString('en-US', {
       month: 'long',
       day: 'numeric',
       year: 'numeric',
-    });
-    const timeLabel = now.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
     });
 
     const cells = [];
@@ -220,12 +248,10 @@ export function Dashboard() {
 
     return {
       monthLabel,
-      fullDateLabel,
       shortTodayLabel,
-      timeLabel,
       cells,
     };
-  }, [now, busyDaySet]);
+  }, [todayYmd, busyDaySet]);
 
   const chartData = useMemo(
     () => [
@@ -233,6 +259,9 @@ export function Dashboard() {
       { name: 'Pending', value: stats.pendingAppointments },
       { name: 'Completed', value: stats.completedAppointments },
       { name: 'Cancelled', value: stats.cancelledAppointments },
+      ...(stats.noShowAppointments > 0
+        ? [{ name: 'No-Show', value: stats.noShowAppointments }]
+        : []),
     ],
     [stats]
   );
@@ -271,14 +300,7 @@ export function Dashboard() {
             </p>
           </div>
 
-          <div className="bg-white border border-[#DCEDEC] rounded-xl px-4 py-3 self-start sm:self-center shrink-0">
-            <p className="flex items-center gap-2 text-lg font-bold text-[#075B5B] tabular-nums">
-              <Clock size={16} className="text-[#159A9A]" /> {calendarMeta.timeLabel}
-            </p>
-            <p className="text-xs text-[#62777D] mt-1">
-              {calendarMeta.fullDateLabel}
-            </p>
-          </div>
+          <LiveClinicClock />
         </div>
       </section>
 

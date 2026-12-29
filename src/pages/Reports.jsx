@@ -254,6 +254,17 @@ export function Reports() {
       return;
     }
 
+    const sanitizePdfText = (val) =>
+      String(val ?? '')
+        .replace(/[\u2013\u2014]/g, '-')
+        .replace(/[\u2022]/g, '|')
+        .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim() || '-';
+
+    const safeHeaders = headers.map(sanitizePdfText);
+    const safeRows = rows.map((row) => row.map(sanitizePdfText));
+
     const generatedAt = `${todayYmd} at ${formatTime12h(new Date().toISOString())}`;
     const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -264,13 +275,15 @@ export function Reports() {
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
-    doc.text(`${hospitalName} — ${title}`, 32, 28);
+    doc.text(sanitizePdfText(`${hospitalName} - ${title}`), 32, 28);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(221, 243, 242);
     doc.text(
-      `Date Range: ${getRangeLabel(dateRange)}   •   Records: ${rows.length}   •   Generated: ${generatedAt}`,
+      sanitizePdfText(
+        `Date Range: ${getRangeLabel(dateRange)}   |   Records: ${rows.length}   |   Generated: ${generatedAt}`
+      ),
       32,
       47
     );
@@ -282,12 +295,12 @@ export function Reports() {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(23, 52, 61);
-    doc.text(summaryText, 44, 96);
+    doc.text(sanitizePdfText(summaryText), 44, 96);
 
     autoTable(doc, {
       startY: 118,
-      head: [headers],
-      body: rows,
+      head: [safeHeaders],
+      body: safeRows,
       margin: { left: 32, right: 32, bottom: 34 },
       theme: 'grid',
       styles: {
@@ -316,7 +329,7 @@ export function Reports() {
       doc.setPage(i);
       doc.setFontSize(8);
       doc.setTextColor(98, 119, 125);
-      doc.text(`${hospitalName} • Clinic CRM`, 32, pageHeight - 14);
+      doc.text(sanitizePdfText(`${hospitalName} | Clinic CRM`), 32, pageHeight - 14);
       doc.text(`Page ${i} of ${totalPages}`, pageWidth - 32, pageHeight - 14, {
         align: 'right',
       });

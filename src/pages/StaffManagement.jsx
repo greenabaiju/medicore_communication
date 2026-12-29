@@ -224,8 +224,12 @@ export function StaffManagement() {
     }
   };
 
+  const [submittingStaff, setSubmittingStaff] = useState(false);
+  const [actionBannerTone, setActionBannerTone] = useState('info');
+
   const handleSubmitStaff = async (e) => {
     e.preventDefault();
+    if (submittingStaff) return;
     setFormError('');
 
     const trimmedName = formState.name.trim();
@@ -287,26 +291,33 @@ export function StaffManagement() {
         return;
       }
 
-      const apiRes = await callManageStaffApi('create', {
-        role: formState.role,
-        name: trimmedName,
-        employeeId: trimmedEmpId,
-        email: trimmedEmail,
-        phone: trimmedPhone,
-        department:
-          trimmedDept ||
-          (formState.role === 'admin'
-            ? 'Hospital Administration'
-            : formState.role === 'doctor'
-              ? 'Chest, Skin & Allergy'
-              : 'Front Desk'),
-        specialization:
-          formState.role === 'doctor'
-            ? trimmedSpec || 'Consultant Physician'
-            : '',
-        shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
-        password: formState.password,
-      });
+      setSubmittingStaff(true);
+      let apiRes;
+      try {
+        apiRes = await callManageStaffApi('create', {
+          role: formState.role,
+          name: trimmedName,
+          employeeId: trimmedEmpId,
+          email: trimmedEmail,
+          phone: trimmedPhone,
+          department:
+            trimmedDept ||
+            (formState.role === 'admin'
+              ? 'Hospital Administration'
+              : formState.role === 'doctor'
+                ? 'Chest, Skin & Allergy'
+                : 'Front Desk'),
+          specialization:
+            formState.role === 'doctor'
+              ? trimmedSpec || 'Consultant Physician'
+              : '',
+          shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
+          isActive: formState.isActive !== false,
+          password: formState.password,
+        });
+      } finally {
+        setSubmittingStaff(false);
+      }
 
       if (!apiRes.ok) {
         setFormError(apiRes.error || 'Could not create staff login.');
@@ -323,6 +334,7 @@ export function StaffManagement() {
       });
       setCopiedCreds(false);
       setActionBanner('');
+      setActionBannerTone('info');
       setFormOpen(false);
       return;
     }
@@ -331,37 +343,53 @@ export function StaffManagement() {
     const isSelf = currentUser?.id === editingId || currentUser?.uid === editingId;
     const effectiveActive = isSelf ? true : formState.isActive;
 
-    const apiRes = await callManageStaffApi('update', {
-      uid: editingId,
-      name: trimmedName,
-      employeeId: trimmedEmpId,
-      email: trimmedEmail,
-      phone: trimmedPhone,
-      department: trimmedDept,
-      specialization: formState.role === 'doctor' ? trimmedSpec : '',
-      shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
-      isActive: effectiveActive,
-    });
+    setSubmittingStaff(true);
+    let apiRes;
+    try {
+      apiRes = await callManageStaffApi('update', {
+        uid: editingId,
+        name: trimmedName,
+        employeeId: trimmedEmpId,
+        email: trimmedEmail,
+        phone: trimmedPhone,
+        department: trimmedDept,
+        specialization: formState.role === 'doctor' ? trimmedSpec : '',
+        shift: formState.role === 'receptionist' ? formState.shift || 'Morning' : '',
+        isActive: effectiveActive,
+      });
+    } finally {
+      setSubmittingStaff(false);
+    }
 
     if (!apiRes.ok) {
       setFormError(apiRes.error || 'Could not update staff account.');
       return;
     }
 
+    setActionBannerTone('info');
     setActionBanner(`Updated staff account for ${trimmedName} (${trimmedEmpId}) in Firebase.`);
     setFormOpen(false);
   };
 
   const applyToggleActive = async (acc) => {
+    if (submittingStaff) return;
+    setSubmittingStaff(true);
     const nextActive = acc.isActive === false;
-    const apiRes = await callManageStaffApi('update', {
-      uid: acc.uid || acc.id,
-      isActive: nextActive,
-    });
+    let apiRes;
+    try {
+      apiRes = await callManageStaffApi('update', {
+        uid: acc.uid || acc.id,
+        isActive: nextActive,
+      });
+    } finally {
+      setSubmittingStaff(false);
+    }
     if (!apiRes.ok) {
+      setActionBannerTone('error');
       setActionBanner(apiRes.error || 'Could not change account status.');
       return;
     }
+    setActionBannerTone('info');
     setActionBanner(
       `${acc.name} (${acc.employeeId}) has been ${nextActive ? 'activated' : 'deactivated'}.`
     );
@@ -413,7 +441,7 @@ export function StaffManagement() {
 
   const handleConfirmResetPassword = async (e) => {
     e.preventDefault();
-    if (!resetTarget) return;
+    if (!resetTarget || submittingStaff) return;
     setResetError('');
     if (resetPwd.length < 6) {
       setResetError('New password must be at least 6 characters.');
@@ -425,10 +453,16 @@ export function StaffManagement() {
     }
 
     const target = resetTarget;
-    const apiRes = await callManageStaffApi('reset-password', {
-      uid: target.uid || target.id,
-      password: resetPwd,
-    });
+    setSubmittingStaff(true);
+    let apiRes;
+    try {
+      apiRes = await callManageStaffApi('reset-password', {
+        uid: target.uid || target.id,
+        password: resetPwd,
+      });
+    } finally {
+      setSubmittingStaff(false);
+    }
     if (!apiRes.ok) {
       setResetError(apiRes.error || 'Could not reset staff password.');
       return;
@@ -447,7 +481,7 @@ export function StaffManagement() {
   };
 
   const handleConfirmDeleteStaff = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || submittingStaff) return;
     setDeleteError('');
 
     if (deleteTarget.id === currentUser?.id || deleteTarget.uid === currentUser?.uid) {
@@ -456,15 +490,22 @@ export function StaffManagement() {
     }
 
     const removed = deleteTarget;
-    const apiRes = await callManageStaffApi('delete', {
-      uid: removed.uid || removed.id,
-    });
+    setSubmittingStaff(true);
+    let apiRes;
+    try {
+      apiRes = await callManageStaffApi('delete', {
+        uid: removed.uid || removed.id,
+      });
+    } finally {
+      setSubmittingStaff(false);
+    }
     if (!apiRes.ok) {
       setDeleteError(apiRes.error || 'Could not delete staff account.');
       return;
     }
 
     setDeleteTarget(null);
+    setActionBannerTone('info');
     setActionBanner(`Removed staff account ${removed.name} (${removed.employeeId}) from Firebase.`);
   };
 
@@ -607,7 +648,13 @@ export function StaffManagement() {
 
       {/* Action Feedback Banner */}
       {actionBanner && (
-        <div className="px-4 py-2.5 rounded-xl bg-[#E8F6F5] border border-[#BCE3E1] text-xs font-medium text-[#075B5B] flex items-center justify-between gap-2">
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+            actionBannerTone === 'error'
+              ? 'bg-[#FDECEC] border-[#F6C8C8] text-[#A83838]'
+              : 'bg-[#E8F6F5] border-[#BCE3E1] text-[#075B5B]'
+          }`}
+        >
           <span>{actionBanner}</span>
           <button
             type="button"
@@ -660,7 +707,7 @@ export function StaffManagement() {
         </div>
 
         <div className="overflow-x-auto -mx-5 px-5">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[820px] text-left border-collapse">
             <thead>
               <tr className="border-y border-[#DCEDEC] bg-[#F1FAF9] text-[11px] font-semibold uppercase tracking-wider text-[#62777D]">
                 <th className="py-3 px-3">Staff Member</th>

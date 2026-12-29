@@ -38,7 +38,7 @@ export default async function handler(req, res) {
     return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   }
 
-  const expectedSecret = process.env.CALL_WEBHOOK_SECRET || '';
+  const expectedSecret = String(process.env.CALL_WEBHOOK_SECRET || '').trim();
   if (!expectedSecret) {
     return sendJson(res, 500, {
       ok: false,
@@ -46,11 +46,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const providedSecret =
-    req.headers?.['x-webhook-secret'] ||
-    url.searchParams.get('secret') ||
-    '';
+  const providedSecret = String(req.headers?.['x-webhook-secret'] || '').trim();
 
   if (!secretsMatch(providedSecret, expectedSecret)) {
     return sendJson(res, 401, { ok: false, error: 'Invalid webhook secret.' });
@@ -81,7 +77,14 @@ export default async function handler(req, res) {
   const callType = normalizeCallType(
     body.callType || body.direction || body.Direction || body.type
   );
-  const parsedDate = body.callDateTime ? new Date(body.callDateTime) : new Date();
+  const rawDateStr = String(body.callDateTime || '').trim();
+  const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawDateStr);
+  const normalizedDateStr = rawDateStr
+    ? hasExplicitTz
+      ? rawDateStr
+      : `${rawDateStr.replace(' ', 'T')}+05:30`
+    : '';
+  const parsedDate = normalizedDateStr ? new Date(normalizedDateStr) : new Date();
   const callDateObj = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
   const callDateTime = callDateObj.toISOString();
   const minuteBucket = callDateTime.slice(0, 16).replace(/[:\-T]/g, '');
@@ -91,14 +94,6 @@ export default async function handler(req, res) {
   try {
     const db = getAdminDb();
     const docRef = db.collection('calls').doc(dedupId);
-    const existingSnap = await docRef.get();
-    if (existingSnap.exists) {
-      return sendJson(res, 200, {
-        ok: true,
-        duplicate: true,
-        callId: dedupId,
-      });
-    }
 
     const matchedPatient = await findActivePatientByPhone(db, digits);
     const formattedPhone = matchedPatient?.phone || formatPhoneDisplay(rawPhone);
@@ -112,6 +107,7 @@ export default async function handler(req, res) {
 
     const callRecord = {
       _id: dedupId,
+      patientUid: matchedPatient ? matchedPatient._id : null,
       patientId: matchedPatient
         ? {
             _id: matchedPatient._id,
@@ -134,7 +130,21 @@ export default async function handler(req, res) {
       createdAt: new Date().toISOString(),
     };
 
-    await docRef.set(callRecord);
+    try {
+      await docRef.create(callRecord);
+    } catch (createErr) {
+      if (
+        createErr?.code === 6 ||
+        String(createErr?.message || '').toLowerCase().includes('already exists')
+      ) {
+        return sendJson(res, 200, {
+          ok: true,
+          duplicate: true,
+          callId: dedupId,
+        });
+      }
+      throw createErr;
+    }
 
     return sendJson(res, 201, {
       ok: true,

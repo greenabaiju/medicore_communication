@@ -1360,21 +1360,29 @@ export function getAvailableSlotsForDoctorDate(store, doctorId, dateYmd, exclude
   if (activeDoctors.length === 0) return [];
   if (doctorId && !activeDoctors.some((d) => d._id === doctorId)) return [];
 
-  const booked = new Set(
-    (store.appointments || [])
-      .filter(
+  const targetDoctors = doctorId
+    ? activeDoctors.filter((d) => d._id === doctorId)
+    : activeDoctors;
+
+  const activeAppointments = (store.appointments || []).filter(
+    (a) =>
+      a._id !== excludeAppointmentId &&
+      a.status !== 'Cancelled' &&
+      a.status !== 'No-Show' &&
+      a.appointmentDate === dateYmd
+  );
+
+  return DEFAULT_TIME_SLOTS.filter((slot) => {
+    if (isSlotInPast(dateYmd, slot)) return false;
+    return targetDoctors.some((doc) => {
+      const docId = doc._id || doc.uid;
+      return !activeAppointments.some(
         (a) =>
-          a._id !== excludeAppointmentId &&
-          a.status !== 'Cancelled' &&
-          a.status !== 'No-Show' &&
-          a.appointmentDate === dateYmd &&
-          (!doctorId || (a.doctorId?._id || a.doctorId) === doctorId)
-      )
-      .map((a) => a.timeSlot)
-  );
-  return DEFAULT_TIME_SLOTS.filter(
-    (slot) => !booked.has(slot) && !isSlotInPast(dateYmd, slot)
-  );
+          a.timeSlot === slot &&
+          (a.doctorUid || a.doctorId?._id || a.doctorId) === docId
+      );
+    });
+  });
 }
 
 export function normalizeName(name = '') {
