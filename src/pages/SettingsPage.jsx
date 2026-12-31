@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Building2,
   User,
@@ -9,11 +9,6 @@ import {
   Eye,
   EyeOff,
   X,
-  MessageSquare,
-  Send,
-  RefreshCw,
-  CheckCircle2,
-  AlertCircle,
 } from 'lucide-react';
 import { formatRoleLabel } from '../utils/auth';
 import { isValidEmail, isValidPhone } from '../data/dummyStore';
@@ -21,7 +16,6 @@ import { Modal } from '../components/ui/Modal';
 import { useCrm } from '../firebase/useCrm';
 import {
   callManageStaffApi,
-  sendWhatsAppApi,
   updateClinicSettingsFs,
 } from '../firebase/crmActions';
 import { changeOwnPassword } from '../firebase/authService';
@@ -86,72 +80,6 @@ export function SettingsPage() {
   const [showForgotPwd, setShowForgotPwd] = useState(false);
   const [forgotError, setForgotError] = useState('');
   const [updatingPwd, setUpdatingPwd] = useState(false);
-
-  // WhatsApp Cloud API Status & Test Card (Doctor / Admin only)
-  const [waStatus, setWaStatus] = useState(null);
-  const [waStatusLoading, setWaStatusLoading] = useState(false);
-  const [waStatusError, setWaStatusError] = useState('');
-  const [waTestPhone, setWaTestPhone] = useState('');
-  const [waTestSending, setWaTestSending] = useState(false);
-  const [waTestFeedback, setWaTestFeedback] = useState(null);
-
-  const loadWaStatus = useCallback(async () => {
-    if (!isAdminPanel) return;
-    setWaStatusLoading(true);
-    setWaStatusError('');
-    try {
-      const res = await sendWhatsAppApi({ action: 'status' });
-      if (!res?.ok) {
-        setWaStatusError(res?.error || 'Could not check WhatsApp API status.');
-        return;
-      }
-      setWaStatus(res.status || null);
-    } catch (err) {
-      setWaStatusError(err?.message || 'Could not reach WhatsApp status API.');
-    } finally {
-      setWaStatusLoading(false);
-    }
-  }, [isAdminPanel]);
-
-  useEffect(() => {
-    loadWaStatus();
-  }, [loadWaStatus]);
-
-  const handleSendWaTest = async (e) => {
-    e.preventDefault();
-    if (waTestSending) return;
-    setWaTestFeedback(null);
-    const trimmed = waTestPhone.trim();
-    if (!trimmed || !isValidPhone(trimmed)) {
-      setWaTestFeedback({
-        tone: 'error',
-        text: 'Please enter a valid mobile number with country code (e.g. +91 98470 20301).',
-      });
-      return;
-    }
-    setWaTestSending(true);
-    try {
-      const res = await sendWhatsAppApi({ action: 'test', phone: trimmed });
-      if (!res?.ok) {
-        setWaTestFeedback({
-          tone: 'error',
-          text: res?.error || 'Failed to send test WhatsApp message.',
-        });
-        return;
-      }
-      setWaTestFeedback({
-        tone: 'success',
-        text: res.message || `Test WhatsApp message sent to ${trimmed}.`,
-      });
-    } catch (err) {
-      setWaTestFeedback({
-        tone: 'error',
-        text: err?.message || 'Failed to send test WhatsApp message.',
-      });
-    } finally {
-      setWaTestSending(false);
-    }
-  };
 
   const prefs = isEditingHospital ? prefsDraft : livePrefs;
   const profile = isEditingProfile ? profileDraft : liveProfile;
@@ -594,144 +522,6 @@ export function SettingsPage() {
             </div>
           )}
         </section>
-
-        {/* WhatsApp Cloud API Status & Test (Doctor / Admin Only) */}
-        {isAdminPanel && (
-          <section className="hospital-card p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2.5 pb-3 border-b border-[#DCEDEC]">
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-[#DDF3F2] border border-[#C5E5E4] text-[#075B5B] flex items-center justify-center">
-                  <MessageSquare className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-[#17343D]">
-                    WhatsApp Cloud API Integration
-                  </h2>
-                  <p className="text-xs text-[#62777D]">
-                    Live connection health and quick outbound test
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={waStatusLoading}
-                onClick={loadWaStatus}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DCEDEC] bg-white hover:border-[#159A9A] hover:bg-[#E8F6F5] text-xs font-medium text-[#075B5B] transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${waStatusLoading ? 'animate-spin' : ''}`}
-                />
-                Refresh
-              </button>
-            </div>
-
-            {waStatusError && (
-              <div className="px-3.5 py-2 rounded-xl bg-[#FDECEC] border border-[#F6C8C8] text-xs font-medium text-[#A83838]">
-                {waStatusError}
-              </div>
-            )}
-
-            {waStatus && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {[
-                  {
-                    label: 'Active Provider',
-                    ok: true,
-                    text:
-                      waStatus.provider === 'twilio'
-                        ? 'Twilio Sandbox'
-                        : 'Meta Cloud API',
-                  },
-                  {
-                    label: 'Webhook Token',
-                    ok: Boolean(waStatus.hasVerifyToken),
-                    text: waStatus.hasVerifyToken ? 'Configured' : 'Missing',
-                  },
-                  {
-                    label: 'App Secret (HMAC)',
-                    ok: Boolean(waStatus.hasAppSecret),
-                    text: waStatus.hasAppSecret ? 'Verified' : 'Missing',
-                  },
-                  {
-                    label: 'Phone Number ID',
-                    ok: Boolean(waStatus.hasPhoneNumberId),
-                    text: waStatus.hasPhoneNumberId ? 'Connected' : 'Missing',
-                  },
-                  {
-                    label: 'Access Token',
-                    ok: Boolean(waStatus.hasAccessToken),
-                    text: waStatus.hasAccessToken ? 'Configured' : 'Missing',
-                  },
-                  {
-                    label: 'Booking Templates',
-                    ok: Boolean(waStatus.hasBookingTemplate),
-                    text: waStatus.hasBookingTemplate ? 'Configured' : '24h Free Only',
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.label}
-                    className="px-3 py-2.5 rounded-xl bg-[#F1FAF9] border border-[#DCEDEC] flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[11px] text-[#62777D] truncate">
-                        {item.label}
-                      </p>
-                      <p
-                        className={`text-xs font-semibold mt-0.5 truncate ${
-                          item.ok ? 'text-[#116445]' : 'text-[#9A6B16]'
-                        }`}
-                      >
-                        {item.text}
-                      </p>
-                    </div>
-                    {item.ok ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#16865D] shrink-0" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 text-[#D99A32] shrink-0" />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <form
-              onSubmit={handleSendWaTest}
-              className="pt-2 border-t border-[#DCEDEC] space-y-2.5"
-            >
-              <label className="block text-xs font-medium text-[#62777D]">
-                Send Test WhatsApp Message
-              </label>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={waTestPhone}
-                  onChange={(e) => setWaTestPhone(e.target.value)}
-                  placeholder="Enter WhatsApp number (e.g. +91 70344 67318)"
-                  className="flex-1 px-3.5 py-2 text-sm bg-[#F1FAF9] border border-[#DCEDEC] rounded-xl text-[#17343D] placeholder:text-[#62777D] focus:outline-none focus:bg-white focus:border-[#159A9A]"
-                />
-                <button
-                  type="submit"
-                  disabled={waTestSending || !waTestPhone.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#159A9A] hover:bg-[#075B5B] disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {waTestSending ? 'Sending...' : 'Send Test'}
-                </button>
-              </div>
-              {waTestFeedback && (
-                <div
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-medium ${
-                    waTestFeedback.tone === 'error'
-                      ? 'bg-[#FDECEC] border-[#F6C8C8] text-[#A83838]'
-                      : 'bg-[#E5F5EE] border-[#C2E6D6] text-[#116445]'
-                  }`}
-                >
-                  {waTestFeedback.text}
-                </div>
-              )}
-            </form>
-          </section>
-        )}
       </div>
 
       {/* Admin / Doctor Reset Password Modal */}

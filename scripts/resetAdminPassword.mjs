@@ -71,18 +71,60 @@ async function main() {
   const auth = getAuth();
   const db = getFirestore();
 
-  // Look up current DOC001 email from loginDirectory (handles custom updated email too)
+  // Find the Doctor / Admin account in Firestore staff collection (even if email/ID changed)
+  const staffSnap = await db.collection('staff').get();
+  const ownerDoc =
+    staffSnap.docs.find(
+      (d) => String(d.data()?.employeeId || '').toUpperCase() === 'DOC001'
+    ) ||
+    staffSnap.docs.find((d) => {
+      const r = d.data()?.role;
+      return r === 'doctor' || r === 'admin';
+    });
+
+  let user;
   let adminEmail = 'babu.doc@medicore.com';
-  const dirSnap = await db.collection('loginDirectory').doc('DOC001').get();
-  if (dirSnap.exists && dirSnap.data()?.email) {
-    adminEmail = String(dirSnap.data().email).trim().toLowerCase();
+  let empId = 'DOC001';
+
+  if (ownerDoc) {
+    const data = ownerDoc.data();
+    adminEmail = String(data.email || adminEmail).trim().toLowerCase();
+    empId = String(data.employeeId || 'DOC001').trim().toUpperCase();
+    try {
+      user = await auth.getUser(ownerDoc.id);
+    } catch {
+      user = await auth.getUserByEmail(adminEmail);
+    }
+    await auth.updateUser(user.uid, {
+      email: adminEmail,
+      password: newPassword,
+      disabled: false,
+    });
+    await auth.revokeRefreshTokens(user.uid);
+
+    const nowIso = new Date().toISOString();
+    await db.collection('staff').doc(user.uid).set(
+      { isActive: true, updatedAt: nowIso },
+      { merge: true }
+    );
+    await db.collection('loginDirectory').doc(empId).set(
+      { email: adminEmail, employeeId: empId, updatedAt: nowIso },
+      { merge: true }
+    );
+    await db.collection('loginDirectory').doc('DOC001').set(
+      { email: adminEmail, employeeId: 'DOC001', updatedAt: nowIso },
+      { merge: true }
+    );
+  } else {
+    user = await auth.getUserByEmail(adminEmail);
+    await auth.updateUser(user.uid, { password: newPassword, disabled: false });
+    await auth.revokeRefreshTokens(user.uid);
   }
 
-  const user = await auth.getUserByEmail(adminEmail);
-  await auth.updateUser(user.uid, { password: newPassword, disabled: false });
-  await auth.revokeRefreshTokens(user.uid);
-
-  console.log(`Password reset successfully for DOC001 (${adminEmail})!`);
+  console.log(`Password reset & loginDirectory synced successfully!`);
+  console.log(`  Employee ID : ${empId} (or DOC001)`);
+  console.log(`  Email       : ${adminEmail}`);
+  console.log(`  Password    : ${newPassword}`);
 }
 
 main().catch((err) => {
