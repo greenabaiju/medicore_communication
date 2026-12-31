@@ -222,7 +222,7 @@ export function WhatsAppChatDrawer({
   useEffect(() => {
     setReplyText('');
     setSendError('');
-  }, [open, activeMessage?.id, phoneLast10]);
+  }, [open, phoneLast10]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -349,7 +349,11 @@ export function WhatsAppChatDrawer({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!activeMessage.appointmentBooked && onBookAppointment && (
+            {activeMessage.appointmentBooked && activeMessage.appointmentNumber ? (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#E5F5EE] border border-[#C2E6D6] text-[11px] font-mono font-semibold text-[#116445]">
+                {activeMessage.appointmentNumber}
+              </span>
+            ) : !activeMessage.appointmentBooked && onBookAppointment ? (
               <button
                 type="button"
                 onClick={() => {
@@ -361,7 +365,7 @@ export function WhatsAppChatDrawer({
                 <CalendarPlus className="h-3.5 w-3.5" />
                 Book
               </button>
-            )}
+            ) : null}
             <button
               type="button"
               onClick={onClose}
